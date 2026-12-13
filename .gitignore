@@ -1,0 +1,44 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*service-account*.json
+firebase-adminsdk*.json
+
+# Local data: SQLite database, ChromaDB index, evaluation cache
+data/
+*.db
+*.sqlite3
+chroma/
+eval_cache/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Node / frontend
+node_modules/
+dist/
+*.local
+*.tsbuildinfo
+
+# Editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+
+# Local tool config
+.claude/
+
+# Proposal PDF stays local (not part of the code repo)
+*.pdf

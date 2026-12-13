@@ -1,0 +1,178 @@
+"""Repositories: the only code that queries the database.
+
+REST endpoints and MCP tools both go through these (via the services built on top
+of them in later tickets), so queries live in one place. Repositories never commit;
+the caller owns the transaction (`session.commit()`), so one business action can
+span several repositories atomically.
+"""
+
+from collections.abc import Sequence
+from datetime import date, datetime, timedelta
+from typing import Generic, TypeVar
+
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from mediassist.models import (
+    ActivityLogEntry,
+    Appointment,
+    AppointmentStatus,
+    Base,
+    Conversation,
+    Doctor,
+    EmailOutboxEntry,
+    EmailStatus,
+    Leave,
+    Patient,
+    ReferenceDocument,
+    User,
+    VisitNote,
+    WeeklyScheduleEntry,
+)
+
+M = TypeVar("M", bound=Base)
+
+
+class Repository(Generic[M]):
+    model: type[M]
+
+    def __init__(self, session: Session):
+        self.session = session
+
+    def add(self, entity: M) -> M:
+        self.session.add(entity)
+        self.session.flush()  # assigns the id and surfaces constraint errors now
+        return entity
+
+    def get(self, entity_id: int) -> M | None:
+        return self.session.get(self.model, entity_id)
+
+    def list(self) -> Sequence[M]:
+        return self.session.scalars(select(self.model).order_by(self.model.id)).all()
+
+    def delete(self, entity: M) -> None:
+        self.session.delete(entity)
+        self.session.flush()
+
+
+class UserRepository(Repository[User]):
+    model = User
+
+    def get_by_firebase_uid(self, firebase_uid: str) -> User | None:
+        return self.session.scalar(select(User).where(User.firebase_uid == firebase_uid))
+
+
+class PatientRepository(Repository[Patient]):
+    model = Patient
+
+    def get_by_user_id(self, user_id: int) -> Patient | None:
+        return self.session.scalar(select(Patient).where(Patient.user_id == user_id))
+
+
+class DoctorRepository(Repository[Doctor]):
+    model = Doctor
+
+    def get_by_user_id(self, user_id: int) -> Doctor | None:
+        return self.session.scalar(select(Doctor).where(Doctor.user_id == user_id))
+
+    def list_active(self) -> Sequence[Doctor]:
+        return self.session.scalars(select(Doctor).where(Doctor.active).order_by(Doctor.id)).all()
+
+
+class WeeklyScheduleRepository(Repository[WeeklyScheduleEntry]):
+    model = WeeklyScheduleEntry
+
+    def for_doctor(self, doctor_id: int) -> Sequence[WeeklyScheduleEntry]:
+        return self.session.scalars(
+            select(WeeklyScheduleEntry)
+            .where(WeeklyScheduleEntry.doctor_id == doctor_id)
+            .order_by(WeeklyScheduleEntry.weekday, WeeklyScheduleEntry.start_time)
+        ).all()
+
+
+class LeaveRepository(Repository[Leave]):
+    model = Leave
+
+    def overlapping(self, doctor_id: int, start: date, end: date) -> Sequence[Leave]:
+        """Leave affecting this Doctor (their own or clinic-wide) that overlaps [start, end]."""
+        return self.session.scalars(
+            select(Leave)
+            .where(or_(Leave.doctor_id == doctor_id, Leave.doctor_id.is_(None)))
+            .where(Leave.start_date <= end, Leave.end_date >= start)
+            .order_by(Leave.start_date)
+        ).all()
+
+
+class AppointmentRepository(Repository[Appointment]):
+    model = Appointment
+
+    def for_doctor_between(
+        self,
+        doctor_id: int,
+        start: datetime,
+        end: datetime,
+        statuses: Sequence[AppointmentStatus] | None = None,
+    ) -> Sequence[Appointment]:
+        """Appointments with slot_start in [start, end), clinic wall-clock time."""
+        query = select(Appointment).where(
+            Appointment.doctor_id == doctor_id,
+            Appointment.slot_start >= start,
+            Appointment.slot_start < end,
+        )
+        if statuses:
+            query = query.where(Appointment.status.in_(statuses))
+        return self.session.scalars(query.order_by(Appointment.slot_start)).all()
+
+    def for_patient(self, patient_id: int) -> Sequence[Appointment]:
+        return self.session.scalars(
+            select(Appointment).where(Appointment.patient_id == patient_id).order_by(Appointment.slot_start)
+        ).all()
+
+    def for_patient_doctor_on(self, patient_id: int, doctor_id: int, day: date) -> Sequence[Appointment]:
+        start = datetime.combine(day, datetime.min.time())
+        return self.session.scalars(
+            select(Appointment).where(
+                Appointment.patient_id == patient_id,
+                Appointment.doctor_id == doctor_id,
+                Appointment.slot_start >= start,
+                Appointment.slot_start < start + timedelta(days=1),
+            )
+        ).all()
+
+
+class VisitNoteRepository(Repository[VisitNote]):
+    model = VisitNote
+
+    def get_by_appointment(self, appointment_id: int) -> VisitNote | None:
+        return self.session.scalar(select(VisitNote).where(VisitNote.appointment_id == appointment_id))
+
+
+class ConversationRepository(Repository[Conversation]):
+    model = Conversation
+
+    def for_owner(self, owner_id: int) -> Sequence[Conversation]:
+        return self.session.scalars(
+            select(Conversation).where(Conversation.owner_id == owner_id).order_by(Conversation.created_at.desc())
+        ).all()
+
+
+class ActivityLogRepository(Repository[ActivityLogEntry]):
+    model = ActivityLogEntry
+
+    def recent(self, limit: int = 100) -> Sequence[ActivityLogEntry]:
+        return self.session.scalars(
+            select(ActivityLogEntry).order_by(ActivityLogEntry.timestamp.desc(), ActivityLogEntry.id.desc()).limit(limit)
+        ).all()
+
+
+class ReferenceDocumentRepository(Repository[ReferenceDocument]):
+    model = ReferenceDocument
+
+
+class EmailOutboxRepository(Repository[EmailOutboxEntry]):
+    model = EmailOutboxEntry
+
+    def pending(self) -> Sequence[EmailOutboxEntry]:
+        return self.session.scalars(
+            select(EmailOutboxEntry).where(EmailOutboxEntry.status == EmailStatus.PENDING).order_by(EmailOutboxEntry.id)
+        ).all()

@@ -12,6 +12,7 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "pydantic-settings>=2.4",
     "sqlalchemy>=2.0",
+    "tzdata>=2024.1",  # timezone database for zoneinfo (Windows has none built in)
 ]
 
 [project.optional-dependencies]

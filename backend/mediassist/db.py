@@ -1,4 +1,4 @@
-"""Database engine and sessions. Models arrive in MA-02."""
+"""Database engine, schema creation and sessions."""
 
 from collections.abc import Iterator
 
@@ -17,6 +17,13 @@ def build_engine(database_url: str) -> Engine:
         cursor.close()
 
     return engine
+
+
+def init_db(engine: Engine) -> None:
+    """Create any missing tables. The schema is created from the models (no migrations yet)."""
+    from mediassist import models  # noqa: F401 - registers every model on Base.metadata
+
+    models.Base.metadata.create_all(engine)
 
 
 def build_session_factory(engine: Engine) -> sessionmaker[Session]:

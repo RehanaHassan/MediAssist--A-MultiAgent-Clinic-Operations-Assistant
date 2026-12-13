@@ -10,8 +10,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from mediassist import __version__
 from mediassist.api import health
+from mediassist.clock import ClinicClock
 from mediassist.config import Settings, get_settings
-from mediassist.db import build_engine, build_session_factory
+from mediassist.db import build_engine, build_session_factory, init_db
 from mediassist.logging import configure_logging
 
 log = logging.getLogger("mediassist")
@@ -23,6 +24,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     settings.database_path.parent.mkdir(parents=True, exist_ok=True)
     engine = build_engine(settings.database_url)
+    init_db(engine)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -33,6 +35,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.engine = engine
     app.state.session_factory = build_session_factory(engine)
+    app.state.clock = ClinicClock(settings.clinic_timezone)
 
     app.add_middleware(
         CORSMiddleware,

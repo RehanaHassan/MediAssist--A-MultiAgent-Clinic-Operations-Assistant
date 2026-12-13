@@ -37,8 +37,6 @@ dist/
 Thumbs.db
 *.log
 
-# Local tool config
-.claude/
 
 # Proposal PDF stays local (not part of the code repo)
 *.pdf

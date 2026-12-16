@@ -11,7 +11,10 @@ const navItems: Record<Role, { to: string; label: string }[]> = {
   Patient: [{ to: roleHome.Patient, label: 'Home' }],
   Doctor: [{ to: roleHome.Doctor, label: 'Home' }],
   Receptionist: [{ to: roleHome.Receptionist, label: 'Home' }],
-  Admin: [{ to: roleHome.Admin, label: 'Home' }],
+  Admin: [
+    { to: roleHome.Admin, label: 'Home' },
+    { to: `${roleHome.Admin}/activity-log`, label: 'Activity log' },
+  ],
 }
 
 export function Layout() {

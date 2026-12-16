@@ -5,10 +5,11 @@ from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from mediassist.activity_log import ActivityLog
 from mediassist.auth import VerifiedToken, current_user, verified_token
 from mediassist.db import get_session
-from mediassist.models import ActivityLogEntry, Patient, Role, User
-from mediassist.repositories import ActivityLogRepository, UserRepository
+from mediassist.models import Patient, Role, User
+from mediassist.repositories import UserRepository
 
 router = APIRouter(tags=["auth"])
 
@@ -58,9 +59,7 @@ def register(
         user.patient = Patient(name=token.name or "", email=token.email)
         try:
             users.add(user)
-            ActivityLogRepository(session).add(
-                ActivityLogEntry(user=user, role=Role.PATIENT, action="register", result="Patient account created")
-            )
+            ActivityLog(session).record(user.id, Role.PATIENT, "register", result="Patient account created")
             session.commit()
             return _me(user, token)
         except IntegrityError:

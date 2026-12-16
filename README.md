@@ -112,7 +112,13 @@ Without the Firebase settings the app still starts; sign-in shows a configuratio
 - Access: Patients see and change only their own (another Patient's is 404); Receptionists see and change all and mark No-show; Doctors read all; the Admin gets 403 everywhere.
 - Refusals answer `{"detail": "<code>", "message": "<English>"}`: `slot_taken`, `slot_in_past`, `slot_too_far_ahead`, `outside_schedule`, `doctor_on_leave`, `doctor_inactive`, `same_doctor_same_day`, `same_slot`, `slot_started`, `not_booked`, `slot_not_passed`, plus `forbidden`, `patient_required` and the `*_not_found` codes.
 - Status lifecycle: Booked → Cancelled | Completed | No-show, nothing else. A Patient's cancel is `cancelled_by` Patient; a Receptionist's is Clinic.
-- `create_app(appointment_hooks=[...])`: each hook's `changed()` runs inside every change's transaction and `refused()` after a refusal. MA-08 (Activity Log) and MA-09 (Notification Emails) plug in here.
+- `create_app(appointment_hooks=[...])`: each hook's `changed()` runs inside every change's transaction and `refused()` after a refusal. The Activity Log hook is always installed; MA-09 (Notification Emails) plugs in here.
+
+## Activity Log
+
+- `mediassist.activity_log.ActivityLog(session).record(user_id, role, action, args, result)` adds one entry; entries are never edited or deleted. A dict of `args` is summarised by `summarize_args`, which keeps only ids, dates, times, numbers and short labels, so no clinical text is stored.
+- Every Appointment change writes one entry (`result` is `success` or `refused: <code>`), and so does sign-up.
+- `GET /activity-log` (Admin only): filters `user_id`, `role`, `action`, `result` (prefix, e.g. `refused`), `date_from`/`date_to` (clinic dates); `page`, `page_size` (max 200); newest first. `GET /activity-log/actions` lists the actions for the filter. The Admin screen is `/admin/activity-log`.
 
 ## Coming later
 

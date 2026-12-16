@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { createBrowserRouter, RouterProvider } from 'react-router'
 
 import { AuthProvider } from '@/auth/AuthProvider'
@@ -5,12 +6,18 @@ import { PublicOnly, RequireRole, RootRedirect } from '@/auth/guards'
 import { roleHome, type Role } from '@/auth/roles'
 import { Layout } from '@/components/Layout'
 import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
+import { ActivityLogPage } from '@/pages/admin/ActivityLogPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 import { RoleHomePage } from '@/pages/RoleHomePage'
 import { SignInPage } from '@/pages/SignInPage'
 import { SignUpPage } from '@/pages/SignUpPage'
 
 const roles: Role[] = ['Patient', 'Receptionist', 'Doctor', 'Admin']
+
+/** Screens under each Role's home path (relative), added by later tickets. */
+const roleScreens: Partial<Record<Role, { path: string; element: ReactNode }[]>> = {
+  Admin: [{ path: 'activity-log', element: <ActivityLogPage /> }],
+}
 
 const router = createBrowserRouter([
   { index: true, element: <RootRedirect /> },
@@ -29,7 +36,7 @@ const router = createBrowserRouter([
       ...roles.map((role) => ({
         path: roleHome[role],
         element: <RequireRole role={role} />,
-        children: [{ index: true, element: <RoleHomePage role={role} /> }],
+        children: [{ index: true, element: <RoleHomePage role={role} /> }, ...(roleScreens[role] ?? [])],
       })),
       { path: '*', element: <NotFoundPage /> },
     ],

@@ -57,7 +57,7 @@ Frontend (http://localhost:5173), from `frontend/`:
 npm run dev
 ```
 
-The home page shows whether the frontend can reach the backend's `/health` endpoint.
+Open http://localhost:5173 and sign in. Each Role lands on its own home screen (`/patient`, `/doctor`, `/reception`, `/admin`) and cannot open another Role's screens. The sign-in page also shows whether the frontend can reach the backend's `/health` endpoint.
 
 ## Test
 
@@ -79,6 +79,25 @@ npm run build
 ## Configuration
 
 Every variable is listed and explained in [.env.example](.env.example). Backend and frontend share the one `.env` at the repo root; only variables prefixed `VITE_` reach the browser. Relative paths are resolved from the repo root.
+
+## Sign-in (Firebase, ADR 0003)
+
+Firebase only proves who someone is; their Role lives in our SQLite database. One-time setup:
+
+1. Create a project in the [Firebase console](https://console.firebase.google.com/) (free Spark plan).
+2. **Authentication → Sign-in method**: enable **Email/Password** and **Google**.
+3. **Project settings → Your apps**: add a Web app and copy its config into the `VITE_FIREBASE_*` variables in `.env`.
+4. **Project settings → Service accounts → Generate new private key**: save the JSON outside the repo (or anywhere gitignored) and set `FIREBASE_SERVICE_ACCOUNT_PATH` to it.
+
+How it works:
+
+- Every API request carries the Firebase ID token as `Authorization: Bearer <token>`; the backend verifies it with `firebase-admin` and loads the User by Firebase UID. No valid token → 401; deactivated User → 403.
+- Self-sign-up (email/password or a first Google sign-in) calls `POST /auth/register`, which always creates a **Patient**, whatever the request says. Staff accounts are created by an Admin (MA-04 seeds the first one).
+- `GET /me` returns the caller's Role, identity and, for Patients, whether their profile is complete.
+- Staff change the password an Admin gave them with **Forgot password?** on the sign-in page.
+- Endpoints restrict Roles with `Depends(require_role(Role.DOCTOR, ...))` from `mediassist.auth`.
+
+Without the Firebase settings the app still starts; sign-in shows a configuration message and protected endpoints answer 503.
 
 ## Coming later
 

@@ -8,6 +8,8 @@ Two kinds of time are stored:
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
+from fastapi import Request
+
 
 class ClinicClock:
     def __init__(self, tz: ZoneInfo | str):
@@ -34,3 +36,8 @@ class ClinicClock:
         if wall_time.tzinfo is not None:
             raise ValueError("expected naive clinic wall-clock time")
         return wall_time.replace(tzinfo=self.tz).astimezone(timezone.utc)
+
+
+def get_clock(request: Request) -> ClinicClock:
+    """FastAPI dependency: the app's ClinicClock (tests swap in a fixed one)."""
+    return request.app.state.clock

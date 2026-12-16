@@ -105,6 +105,15 @@ Without the Firebase settings the app still starts; sign-in shows a configuratio
 - `GET /doctors` lists the active Doctors with their specialty, for every signed-in Role.
 - `GET /slots?doctor_id=&from=&to=` returns one Doctor's free Slots; `from`/`to` are clinic dates (inclusive) and default to the whole 14-day window. Times are clinic wall-clock time, with the clinic's timezone in the response. Patients, Receptionists and Doctors only: the Admin has no access to Appointments (access table), so gets 403.
 
+## Appointments
+
+- `mediassist.appointments.AppointmentService` is the one place Appointments change; REST now and the MCP tools later both call it with the caller's `Caller` (built from the verified sign-in). Each operation is one transaction: on a refusal the database is unchanged.
+- `GET /appointments` (filters: `patient_id`, `doctor_id`, `date_from`, `date_to`, `status`), `GET /appointments/{id}`, `POST /appointments` (`doctor_id`, `slot_start`, `patient_id` for Receptionists), `POST /appointments/{id}/reschedule` (`new_slot_start`), `POST /appointments/{id}/cancel`, `POST /appointments/{id}/no-show`.
+- Access: Patients see and change only their own (another Patient's is 404); Receptionists see and change all and mark No-show; Doctors read all; the Admin gets 403 everywhere.
+- Refusals answer `{"detail": "<code>", "message": "<English>"}`: `slot_taken`, `slot_in_past`, `slot_too_far_ahead`, `outside_schedule`, `doctor_on_leave`, `doctor_inactive`, `same_doctor_same_day`, `same_slot`, `slot_started`, `not_booked`, `slot_not_passed`, plus `forbidden`, `patient_required` and the `*_not_found` codes.
+- Status lifecycle: Booked → Cancelled | Completed | No-show, nothing else. A Patient's cancel is `cancelled_by` Patient; a Receptionist's is Clinic.
+- `create_app(appointment_hooks=[...])`: each hook's `changed()` runs inside every change's transaction and `refused()` after a refusal. MA-08 (Activity Log) and MA-09 (Notification Emails) plug in here.
+
 ## Coming later
 
 Seed command (MA-04), evaluation command (MA-24) and demo accounts get documented here as those tickets land.

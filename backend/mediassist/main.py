@@ -3,15 +3,18 @@
 import logging
 import time
 import uuid
+from collections.abc import Sequence
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from mediassist import __version__
+from mediassist.api import appointments as appointment_routes
 from mediassist.api import auth as auth_routes
 from mediassist.api import health
 from mediassist.api import scheduling
+from mediassist.appointments import AppointmentHook
 from mediassist.auth import FirebaseTokenVerifier, TokenVerifier
 from mediassist.clock import ClinicClock
 from mediassist.config import Settings, get_settings
@@ -21,8 +24,15 @@ from mediassist.logging import configure_logging
 log = logging.getLogger("mediassist")
 
 
-def create_app(settings: Settings | None = None, token_verifier: TokenVerifier | None = None) -> FastAPI:
-    """Build the app. Tests pass fakes for the external services (here: the token verifier)."""
+def create_app(
+    settings: Settings | None = None,
+    token_verifier: TokenVerifier | None = None,
+    appointment_hooks: Sequence[AppointmentHook] = (),
+) -> FastAPI:
+    """Build the app. Tests pass fakes for the external services (here: the token verifier).
+
+    `appointment_hooks` run on every Appointment change (Activity Log in MA-08,
+    Notification Emails in MA-09)."""
     settings = settings or get_settings()
     configure_logging(settings.log_level)
 
@@ -41,6 +51,7 @@ def create_app(settings: Settings | None = None, token_verifier: TokenVerifier |
     app.state.session_factory = build_session_factory(engine)
     app.state.clock = ClinicClock(settings.clinic_timezone)
     app.state.token_verifier = token_verifier or FirebaseTokenVerifier(settings.firebase_service_account_path)
+    app.state.appointment_hooks = list(appointment_hooks)
 
     app.add_middleware(
         CORSMiddleware,
@@ -71,6 +82,8 @@ def create_app(settings: Settings | None = None, token_verifier: TokenVerifier |
     app.include_router(health.router)
     app.include_router(auth_routes.router)
     app.include_router(scheduling.router)
+    app.include_router(appointment_routes.router)
+    appointment_routes.register_error_handler(app)
 
     log.info("app_started", extra={"env": settings.app_env, "database": str(settings.database_path)})
     return app

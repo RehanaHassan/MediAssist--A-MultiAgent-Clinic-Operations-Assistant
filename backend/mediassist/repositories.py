@@ -140,6 +140,40 @@ class AppointmentRepository(Repository[Appointment]):
         ).all()
 
 
+    def booked_at(self, doctor_id: int, slot_start: datetime) -> Appointment | None:
+        """The Booked Appointment holding this Doctor's Slot, if any."""
+        return self.session.scalar(
+            select(Appointment).where(
+                Appointment.doctor_id == doctor_id,
+                Appointment.slot_start == slot_start,
+                Appointment.status == AppointmentStatus.BOOKED,
+            )
+        )
+
+    def search(
+        self,
+        *,
+        patient_id: int | None = None,
+        doctor_id: int | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        status: AppointmentStatus | None = None,
+    ) -> Sequence[Appointment]:
+        """Appointments matching every given filter; slot_start in [start, end), in time order."""
+        query = select(Appointment)
+        if patient_id is not None:
+            query = query.where(Appointment.patient_id == patient_id)
+        if doctor_id is not None:
+            query = query.where(Appointment.doctor_id == doctor_id)
+        if start is not None:
+            query = query.where(Appointment.slot_start >= start)
+        if end is not None:
+            query = query.where(Appointment.slot_start < end)
+        if status is not None:
+            query = query.where(Appointment.status == status)
+        return self.session.scalars(query.order_by(Appointment.slot_start, Appointment.id)).all()
+
+
 class VisitNoteRepository(Repository[VisitNote]):
     model = VisitNote
 

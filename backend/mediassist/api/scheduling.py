@@ -1,4 +1,4 @@
-"""Doctors and free Slots for the screens: GET /doctors and GET /slots.
+"""Doctors, free Slots and the Clinic for the screens: GET /doctors, GET /slots, GET /clinic.
 
 Access (spec § Access table): every signed-in Role may list the active Doctors.
 Free Slots come from Appointment data, which the Admin has no access to, so
@@ -7,7 +7,7 @@ Free Slots come from Appointment data, which the Admin has no access to, so
 
 from datetime import date, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -16,7 +16,7 @@ from mediassist.clock import ClinicClock, get_clock
 from mediassist.db import get_session
 from mediassist.models import Role, User
 from mediassist.repositories import DoctorRepository
-from mediassist.slots import DateRange, booking_window, compute_slots
+from mediassist.slots import BOOKING_WINDOW_DAYS, DateRange, booking_window, compute_slots
 
 router = APIRouter(tags=["scheduling"])
 
@@ -42,6 +42,35 @@ class SlotsOut(BaseModel):
     from_date: date
     to_date: date
     slots: list[SlotOut]
+
+
+class ClinicOut(BaseModel):
+    name: str
+    phone: str
+    timezone: str
+    now: datetime  # clinic wall-clock time, no offset (compare with slot_start)
+    today: date
+    booking_window_days: int  # Slots can be booked from today to today + this many days
+
+
+@router.get("/clinic", response_model=ClinicOut)
+def clinic(
+    request: Request,
+    _user: User = Depends(current_user),
+    clock: ClinicClock = Depends(get_clock),
+) -> ClinicOut:
+    """The Clinic's contact details and its current time, so screens judge
+    "upcoming" and "today" by the Clinic's clock rather than the device's."""
+    settings = request.app.state.settings
+    now = clock.now().replace(microsecond=0)
+    return ClinicOut(
+        name=settings.clinic_name,
+        phone=settings.clinic_phone,
+        timezone=str(clock.tz),
+        now=now,
+        today=now.date(),
+        booking_window_days=BOOKING_WINDOW_DAYS,
+    )
 
 
 @router.get("/doctors", response_model=list[DoctorOut])

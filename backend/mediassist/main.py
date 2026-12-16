@@ -10,6 +10,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from mediassist import __version__
+from mediassist.activity_log import ActivityLogHook
+from mediassist.api import activity_log as activity_log_routes
 from mediassist.api import appointments as appointment_routes
 from mediassist.api import auth as auth_routes
 from mediassist.api import health
@@ -31,8 +33,8 @@ def create_app(
 ) -> FastAPI:
     """Build the app. Tests pass fakes for the external services (here: the token verifier).
 
-    `appointment_hooks` run on every Appointment change (Activity Log in MA-08,
-    Notification Emails in MA-09)."""
+    Every Appointment change is recorded in the Activity Log; `appointment_hooks`
+    run after that on every change (Notification Emails in MA-09)."""
     settings = settings or get_settings()
     configure_logging(settings.log_level)
 
@@ -51,7 +53,7 @@ def create_app(
     app.state.session_factory = build_session_factory(engine)
     app.state.clock = ClinicClock(settings.clinic_timezone)
     app.state.token_verifier = token_verifier or FirebaseTokenVerifier(settings.firebase_service_account_path)
-    app.state.appointment_hooks = list(appointment_hooks)
+    app.state.appointment_hooks = [ActivityLogHook(), *appointment_hooks]
 
     app.add_middleware(
         CORSMiddleware,
@@ -83,6 +85,7 @@ def create_app(
     app.include_router(auth_routes.router)
     app.include_router(scheduling.router)
     app.include_router(appointment_routes.router)
+    app.include_router(activity_log_routes.router)
     appointment_routes.register_error_handler(app)
 
     log.info("app_started", extra={"env": settings.app_env, "database": str(settings.database_path)})

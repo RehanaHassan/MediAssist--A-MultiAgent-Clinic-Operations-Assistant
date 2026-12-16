@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from typing import Generic, TypeVar
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from mediassist.models import (
@@ -25,6 +25,7 @@ from mediassist.models import (
     Leave,
     Patient,
     ReferenceDocument,
+    Role,
     User,
     VisitNote,
     WeeklyScheduleEntry,
@@ -197,6 +198,46 @@ class ActivityLogRepository(Repository[ActivityLogEntry]):
         return self.session.scalars(
             select(ActivityLogEntry).order_by(ActivityLogEntry.timestamp.desc(), ActivityLogEntry.id.desc()).limit(limit)
         ).all()
+
+    def search(
+        self,
+        *,
+        user_id: int | None = None,
+        role: Role | None = None,
+        action: str | None = None,
+        result: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> tuple[Sequence[ActivityLogEntry], int]:
+        """One page of entries, newest first, and the total matching.
+
+        `result` matches the start of the result ("refused" matches "refused: slot_taken").
+        `start`/`end` are aware UTC times; timestamp in [start, end).
+        """
+        query = select(ActivityLogEntry)
+        if user_id is not None:
+            query = query.where(ActivityLogEntry.user_id == user_id)
+        if role is not None:
+            query = query.where(ActivityLogEntry.role == role)
+        if action:
+            query = query.where(ActivityLogEntry.action == action)
+        if result:
+            query = query.where(ActivityLogEntry.result.startswith(result, autoescape=True))
+        if start is not None:
+            query = query.where(ActivityLogEntry.timestamp >= start)
+        if end is not None:
+            query = query.where(ActivityLogEntry.timestamp < end)
+        total = self.session.scalar(select(func.count()).select_from(query.subquery())) or 0
+        entries = self.session.scalars(
+            query.order_by(ActivityLogEntry.timestamp.desc(), ActivityLogEntry.id.desc()).offset(offset).limit(limit)
+        ).all()
+        return entries, total
+
+    def actions(self) -> list[str]:
+        """Every action recorded so far, for the Admin screen's filter."""
+        return list(self.session.scalars(select(ActivityLogEntry.action).distinct().order_by(ActivityLogEntry.action)))
 
 
 class ReferenceDocumentRepository(Repository[ReferenceDocument]):

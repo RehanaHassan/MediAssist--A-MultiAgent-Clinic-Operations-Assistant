@@ -23,6 +23,7 @@ from mediassist.models import (
     EmailOutboxEntry,
     EmailStatus,
     Leave,
+    NotificationEmailType,
     Patient,
     ReferenceDocument,
     Role,
@@ -251,3 +252,14 @@ class EmailOutboxRepository(Repository[EmailOutboxEntry]):
         return self.session.scalars(
             select(EmailOutboxEntry).where(EmailOutboxEntry.status == EmailStatus.PENDING).order_by(EmailOutboxEntry.id)
         ).all()
+
+    def exists(self, appointment_id: int, type_: NotificationEmailType) -> bool:
+        """Whether this Appointment ever had an email of this type queued (any status)."""
+        return (
+            self.session.scalar(
+                select(EmailOutboxEntry.id)
+                .where(EmailOutboxEntry.appointment_id == appointment_id, EmailOutboxEntry.type == type_)
+                .limit(1)
+            )
+            is not None
+        )

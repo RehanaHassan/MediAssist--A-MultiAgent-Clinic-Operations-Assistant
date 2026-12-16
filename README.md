@@ -112,13 +112,21 @@ Without the Firebase settings the app still starts; sign-in shows a configuratio
 - Access: Patients see and change only their own (another Patient's is 404); Receptionists see and change all and mark No-show; Doctors read all; the Admin gets 403 everywhere.
 - Refusals answer `{"detail": "<code>", "message": "<English>"}`: `slot_taken`, `slot_in_past`, `slot_too_far_ahead`, `outside_schedule`, `doctor_on_leave`, `doctor_inactive`, `same_doctor_same_day`, `same_slot`, `slot_started`, `not_booked`, `slot_not_passed`, plus `forbidden`, `patient_required` and the `*_not_found` codes.
 - Status lifecycle: Booked → Cancelled | Completed | No-show, nothing else. A Patient's cancel is `cancelled_by` Patient; a Receptionist's is Clinic.
-- `create_app(appointment_hooks=[...])`: each hook's `changed()` runs inside every change's transaction and `refused()` after a refusal. The Activity Log hook is always installed; MA-09 (Notification Emails) plugs in here.
+- `create_app(appointment_hooks=[...])`: each hook's `changed()` runs inside every change's transaction and `refused()` after a refusal. The Activity Log and Notification Email hooks are always installed.
 
 ## Activity Log
 
 - `mediassist.activity_log.ActivityLog(session).record(user_id, role, action, args, result)` adds one entry; entries are never edited or deleted. A dict of `args` is summarised by `summarize_args`, which keeps only ids, dates, times, numbers and short labels, so no clinical text is stored.
 - Every Appointment change writes one entry (`result` is `success` or `refused: <code>`), and so does sign-up.
 - `GET /activity-log` (Admin only): filters `user_id`, `role`, `action`, `result` (prefix, e.g. `refused`), `date_from`/`date_to` (clinic dates); `page`, `page_size` (max 200); newest first. `GET /activity-log/actions` lists the actions for the filter. The Admin screen is `/admin/activity-log`.
+
+## Notification Emails
+
+- Booking, rescheduling and cancelling each queue one email (outbox entry) in the same transaction as the change; a background worker sends it right after the change commits. Patients with no email, such as most Walk-in Patients, are skipped. No-show and Completed send nothing.
+- The worker also queues one reminder the day before each Booked Appointment (clinic date), never two for the same Appointment. Reminders only go out while the backend runs.
+- A failed send is retried once, then marked failed and recorded (log line and an `email_failed` Activity Log entry). The Appointment change is never blocked or rolled back.
+- Emails hold only the Doctor, date, time and Clinic contact: never clinical content.
+- Set `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` (a dedicated Gmail account with 2-Step Verification and an App Password). Without them, emails are queued and marked failed. `EMAIL_WORKER_ENABLED=false` turns the worker off.
 
 ## Coming later
 

@@ -22,6 +22,7 @@ from mediassist.clock import ClinicClock
 from mediassist.config import Settings, get_settings
 from mediassist.db import build_engine, build_session_factory, init_db
 from mediassist.logging import configure_logging
+from mediassist.notifications import ClinicContact, EmailWorker, Mailer, NotificationHook, build_mailer
 
 log = logging.getLogger("mediassist")
 
@@ -30,11 +31,12 @@ def create_app(
     settings: Settings | None = None,
     token_verifier: TokenVerifier | None = None,
     appointment_hooks: Sequence[AppointmentHook] = (),
+    mailer: Mailer | None = None,
 ) -> FastAPI:
-    """Build the app. Tests pass fakes for the external services (here: the token verifier).
+    """Build the app. Tests pass fakes for the external services (token verifier, mailer).
 
-    Every Appointment change is recorded in the Activity Log; `appointment_hooks`
-    run after that on every change (Notification Emails in MA-09)."""
+    Every Appointment change is recorded in the Activity Log and queues its
+    Notification Email; extra `appointment_hooks` run after those on every change."""
     settings = settings or get_settings()
     configure_logging(settings.log_level)
 
@@ -44,7 +46,10 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if settings.email_worker_enabled:
+            email_worker.start()
         yield
+        email_worker.stop()
         engine.dispose()
 
     app = FastAPI(title="MediAssist", version=__version__, lifespan=lifespan)
@@ -53,7 +58,18 @@ def create_app(
     app.state.session_factory = build_session_factory(engine)
     app.state.clock = ClinicClock(settings.clinic_timezone)
     app.state.token_verifier = token_verifier or FirebaseTokenVerifier(settings.firebase_service_account_path)
-    app.state.appointment_hooks = [ActivityLogHook(), *appointment_hooks]
+    if mailer is None:
+        password = settings.gmail_app_password.get_secret_value() if settings.gmail_app_password else None
+        mailer = build_mailer(settings.gmail_address, password, settings.clinic_name)
+    email_worker = EmailWorker(
+        app.state.session_factory,
+        mailer,
+        ClinicContact(settings.clinic_name, settings.clinic_phone),
+        clock=lambda: app.state.clock,
+        poll_seconds=settings.email_poll_seconds,
+    )
+    app.state.email_worker = email_worker
+    app.state.appointment_hooks = [ActivityLogHook(), NotificationHook(email_worker.wake), *appointment_hooks]
 
     app.add_middleware(
         CORSMiddleware,

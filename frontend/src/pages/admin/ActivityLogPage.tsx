@@ -1,10 +1,11 @@
-import { useEffect, useState, type ComponentProps, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react'
 
 import type { Role } from '@/auth/roles'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Select } from '@/components/ui/select'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
@@ -27,19 +28,6 @@ type Filters = { user_id: string; role: string; action: string; result: string; 
 const emptyFilters: Filters = { user_id: '', role: '', action: '', result: '', date_from: '', date_to: '' }
 const PAGE_SIZE = 25
 const roles: Role[] = ['Patient', 'Receptionist', 'Doctor', 'Admin']
-
-function Select({ className, ...props }: ComponentProps<'select'>) {
-  return (
-    <select
-      className={cn(
-        'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none',
-        'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
-        className,
-      )}
-      {...props}
-    />
-  )
-}
 
 function query(filters: Filters, page: number): string {
   const params = new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE) })

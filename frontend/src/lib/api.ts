@@ -56,3 +56,30 @@ export const api = {
 }
 
 export type Health = { status: string; version: string; database: string }
+
+/** The `detail` code of an error response, e.g. "slot_taken" or "forbidden_role". */
+export function errorCode(error: unknown): string | undefined {
+  if (!(error instanceof ApiError) || typeof error.body !== 'object' || error.body === null) return undefined
+  const detail = (error.body as { detail?: unknown }).detail
+  return typeof detail === 'string' ? detail : undefined
+}
+
+/** The plain-English `message` the Appointment service sends with a refusal, if any. */
+export function errorMessage(error: unknown): string | undefined {
+  if (!(error instanceof ApiError) || typeof error.body !== 'object' || error.body === null) return undefined
+  const message = (error.body as { message?: unknown }).message
+  return typeof message === 'string' ? message : undefined
+}
+
+/** FastAPI 422 validation errors as { field: message }. */
+export function fieldErrors(error: unknown): Record<string, string> {
+  if (!(error instanceof ApiError) || error.status !== 422 || typeof error.body !== 'object' || error.body === null) return {}
+  const detail = (error.body as { detail?: unknown }).detail
+  if (!Array.isArray(detail)) return {}
+  const errors: Record<string, string> = {}
+  for (const item of detail as { loc?: unknown[]; msg?: string }[]) {
+    const field = item.loc?.[item.loc.length - 1]
+    if (typeof field === 'string' && item.msg && !errors[field]) errors[field] = item.msg.replace(/^Value error, /, '')
+  }
+  return errors
+}

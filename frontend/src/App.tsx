@@ -7,6 +7,7 @@ import { roleHome, type Role } from '@/auth/roles'
 import { Layout } from '@/components/Layout'
 import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
 import { ActivityLogPage } from '@/pages/admin/ActivityLogPage'
+import { ProfilePage } from '@/pages/patient/ProfilePage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 import { RoleHomePage } from '@/pages/RoleHomePage'
 import { SignInPage } from '@/pages/SignInPage'
@@ -16,6 +17,7 @@ const roles: Role[] = ['Patient', 'Receptionist', 'Doctor', 'Admin']
 
 /** Screens under each Role's home path (relative), added by later tickets. */
 const roleScreens: Partial<Record<Role, { path: string; element: ReactNode }[]>> = {
+  Patient: [{ path: 'profile', element: <ProfilePage /> }],
   Admin: [{ path: 'activity-log', element: <ActivityLogPage /> }],
 }
 

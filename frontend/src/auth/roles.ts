@@ -19,3 +19,9 @@ export const roleHome: Record<Role, string> = {
   Doctor: '/doctor',
   Admin: '/admin',
 }
+
+/** The Patient's profile page, which is also the "Complete your profile" step. */
+export const patientProfilePath = `${roleHome.Patient}/profile`
+
+/** A Patient who has not yet given name, phone, age and gender sees only the profile step. */
+export const needsProfile = (me: Me) => me.role === 'Patient' && me.profile_complete === false

@@ -15,6 +15,7 @@ from mediassist.api import activity_log as activity_log_routes
 from mediassist.api import appointments as appointment_routes
 from mediassist.api import auth as auth_routes
 from mediassist.api import health
+from mediassist.api import profile as profile_routes
 from mediassist.api import scheduling
 from mediassist.appointments import AppointmentHook
 from mediassist.auth import FirebaseTokenVerifier, TokenVerifier
@@ -99,6 +100,7 @@ def create_app(
 
     app.include_router(health.router)
     app.include_router(auth_routes.router)
+    app.include_router(profile_routes.router)
     app.include_router(scheduling.router)
     app.include_router(appointment_routes.router)
     app.include_router(activity_log_routes.router)

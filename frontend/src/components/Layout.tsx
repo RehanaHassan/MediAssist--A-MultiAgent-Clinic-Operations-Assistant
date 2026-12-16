@@ -2,13 +2,16 @@ import { NavLink, Outlet } from 'react-router'
 import { LogOut, Stethoscope } from 'lucide-react'
 
 import { useAuth } from '@/auth/AuthProvider'
-import { roleHome, type Role } from '@/auth/roles'
+import { needsProfile, patientProfilePath, roleHome, type Role } from '@/auth/roles'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 /** Each Role sees only its own screens. Later tickets add entries here. */
 const navItems: Record<Role, { to: string; label: string }[]> = {
-  Patient: [{ to: roleHome.Patient, label: 'Home' }],
+  Patient: [
+    { to: roleHome.Patient, label: 'Home' },
+    { to: patientProfilePath, label: 'Profile' },
+  ],
   Doctor: [{ to: roleHome.Doctor, label: 'Home' }],
   Receptionist: [{ to: roleHome.Receptionist, label: 'Home' }],
   Admin: [
@@ -31,6 +34,7 @@ export function Layout() {
           </NavLink>
           <nav className="flex flex-1 gap-4 text-sm">
             {me &&
+              !needsProfile(me) &&
               navItems[me.role].map((item) => (
                 <NavLink
                   key={item.to}

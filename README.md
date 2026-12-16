@@ -99,6 +99,12 @@ How it works:
 
 Without the Firebase settings the app still starts; sign-in shows a configuration message and protected endpoints answer 503.
 
+## Doctors and Slots
+
+- Slots are computed, never stored: `mediassist.slots.compute_slots(session, doctor, DateRange(start, end), now=clock.now())` returns a Doctor's free 15-minute Slots from their Weekly Schedule, minus Leave (their own and clinic-wide), minus Slots holding a Booked Appointment, minus Slots that have started, within today to today + 14 days (clinic time, `CLINIC_TIMEZONE`). Inactive Doctors have none. Screens, the Appointment service and the MCP tools all use it.
+- `GET /doctors` lists the active Doctors with their specialty, for every signed-in Role.
+- `GET /slots?doctor_id=&from=&to=` returns one Doctor's free Slots; `from`/`to` are clinic dates (inclusive) and default to the whole 14-day window. Times are clinic wall-clock time, with the clinic's timezone in the response. Patients, Receptionists and Doctors only: the Admin has no access to Appointments (access table), so gets 403.
+
 ## Coming later
 
 Seed command (MA-04), evaluation command (MA-24) and demo accounts get documented here as those tickets land.

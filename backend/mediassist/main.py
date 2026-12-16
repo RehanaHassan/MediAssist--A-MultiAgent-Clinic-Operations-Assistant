@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from mediassist import __version__
 from mediassist.api import auth as auth_routes
 from mediassist.api import health
+from mediassist.api import scheduling
 from mediassist.auth import FirebaseTokenVerifier, TokenVerifier
 from mediassist.clock import ClinicClock
 from mediassist.config import Settings, get_settings
@@ -69,6 +70,7 @@ def create_app(settings: Settings | None = None, token_verifier: TokenVerifier |
 
     app.include_router(health.router)
     app.include_router(auth_routes.router)
+    app.include_router(scheduling.router)
 
     log.info("app_started", extra={"env": settings.app_env, "database": str(settings.database_path)})
     return app

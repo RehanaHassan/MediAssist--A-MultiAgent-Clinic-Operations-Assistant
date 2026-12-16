@@ -194,7 +194,7 @@ Every change to an **Appointment** needs a **Confirmation** click. Every clinica
 - Uploading or removing a document rebuilds its chunks.
 
 **Notifications**
-- **Gmail SMTP** with an App Password from a dedicated account. Which account is still open (see Further Notes).
+- **Gmail SMTP** with an App Password from a new Gmail account made only for MediAssist (decided in Q31); its address and App Password live in `.env`, never in the repo.
 - **Emails sent:** Booked, Rescheduled, Cancelled (states who cancelled), and a reminder the day before (sent by a scheduler while the backend runs).
 - **Emails never contain clinical content.**
 - **A failed send never blocks the Appointment change:** it is retried once, then logged. Walk-in Patients with no email are skipped.
@@ -263,9 +263,9 @@ Every change to an **Appointment** needs a **Confirmation** click. Every clinica
 
 ## Further Notes
 
-- **Open item (Q31):**
-  - which Gmail account sends the emails
-  - whether seeded people use "+name" addresses on it so every demo email lands in one inbox.
+- **Decided (Q31, MA-09):**
+  - a new, dedicated Gmail account sends the emails (set in `.env`)
+  - seeded people (MA-04) get sample email addresses (e.g. `@example.com`), not "+name" addresses on the sending account; mail to them goes nowhere, and only real sign-ups receive emails.
 - **Performance targets:**
   - 90% of chat replies within 10 s
   - the Emergency Reply within 3 s

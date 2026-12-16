@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     # Gmail SMTP
     gmail_address: str = ""
     gmail_app_password: SecretStr | None = None
+    # The background email worker: sends queued Notification Emails and day-before
+    # reminders while the backend runs. Tests turn it off and call run_once().
+    email_worker_enabled: bool = True
+    email_poll_seconds: float = 60
 
     # Demo passwords used by the seed script
     demo_patient_password: SecretStr | None = None

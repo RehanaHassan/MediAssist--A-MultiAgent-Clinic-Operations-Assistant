@@ -10,7 +10,7 @@ class SentEmail:
 
 @dataclass
 class FakeMailer:
-    """Captures emails instead of sending them through Gmail. Wired in MA-09."""
+    """Captures emails instead of sending them through Gmail (implements mediassist.notifications.Mailer)."""
 
     sent: list[SentEmail] = field(default_factory=list)
     fail_next: int = 0  # make the next N sends fail, to test retries

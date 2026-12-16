@@ -24,6 +24,7 @@ def settings(tmp_path: Path) -> Settings:
         chroma_path=tmp_path / "chroma",
         eval_cache_path=tmp_path / "eval_cache",
         clinic_phone="+92 300 0000000",
+        email_worker_enabled=False,  # tests send queued emails with app.state.email_worker.run_once()
     )
 
 
@@ -43,9 +44,9 @@ def mailer() -> FakeMailer:
 
 
 @pytest.fixture
-def app(settings: Settings, token_verifier: FakeTokenVerifier) -> FastAPI:
-    # Later tickets pass the other fakes into create_app too (llm, mailer).
-    return create_app(settings, token_verifier=token_verifier)
+def app(settings: Settings, token_verifier: FakeTokenVerifier, mailer: FakeMailer) -> FastAPI:
+    # MA-15 passes the scripted LLM in too.
+    return create_app(settings, token_verifier=token_verifier, mailer=mailer)
 
 
 @pytest.fixture

@@ -7,12 +7,13 @@ server (MA-16) use it later, so every caller sees the same answer.
 All times here are clinic wall-clock time, naive (see mediassist.clock).
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from mediassist.models import AppointmentStatus, Doctor
+from mediassist.models import AppointmentStatus, Doctor, Leave, WeeklyScheduleEntry
 from mediassist.repositories import AppointmentRepository, LeaveRepository, WeeklyScheduleRepository
 
 SLOT_LENGTH = timedelta(minutes=15)
@@ -48,6 +49,28 @@ def booking_window(today: date) -> DateRange:
     return DateRange(today, today + timedelta(days=BOOKING_WINDOW_DAYS))
 
 
+def scheduled_slot_starts(schedule: Sequence[WeeklyScheduleEntry], day: date) -> set[datetime]:
+    """Every Slot start the Weekly Schedule gives on `day`, ignoring Leave and bookings.
+
+    Only whole Slots count (a block ending at 12:50 has its last Slot at 12:30), and
+    overlapping blocks give each Slot once.
+    """
+    starts: set[datetime] = set()
+    for entry in schedule:
+        if entry.weekday != day.weekday():
+            continue
+        slot_start = datetime.combine(day, entry.start_time)
+        block_end = datetime.combine(day, entry.end_time)
+        while slot_start + SLOT_LENGTH <= block_end:
+            starts.add(slot_start)
+            slot_start += SLOT_LENGTH
+    return starts
+
+
+def is_on_leave(leave: Sequence[Leave], day: date) -> bool:
+    return any(entry.start_date <= day <= entry.end_date for entry in leave)
+
+
 def compute_slots(session: Session, doctor: Doctor, date_range: DateRange, *, now: datetime) -> list[Slot]:
     """Free 15-minute Slots for `doctor` on the dates in `date_range`, in time order.
 
@@ -81,22 +104,10 @@ def compute_slots(session: Session, doctor: Doctor, date_range: DateRange, *, no
         )
     }
 
-    def on_leave(day: date) -> bool:
-        return any(entry.start_date <= day <= entry.end_date for entry in leave)
-
-    starts: set[datetime] = set()  # a set, so overlapping schedule entries give each Slot once
+    starts: list[datetime] = []
     for day in dates.days():
-        if on_leave(day):
+        if is_on_leave(leave, day):
             continue
-        for entry in schedule:
-            if entry.weekday != day.weekday():
-                continue
-            slot_start = datetime.combine(day, entry.start_time)
-            block_end = datetime.combine(day, entry.end_time)
-            # Only whole Slots: a block ending at 12:50 has its last Slot at 12:30.
-            while slot_start + SLOT_LENGTH <= block_end:
-                if slot_start > now and slot_start not in booked:
-                    starts.add(slot_start)
-                slot_start += SLOT_LENGTH
+        starts.extend(s for s in scheduled_slot_starts(schedule, day) if s > now and s not in booked)
 
     return [Slot(start) for start in sorted(starts)]

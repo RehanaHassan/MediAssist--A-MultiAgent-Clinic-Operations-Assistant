@@ -1,33 +1,56 @@
 import { NavLink, Outlet } from 'react-router'
-import { Stethoscope } from 'lucide-react'
+import { LogOut, Stethoscope } from 'lucide-react'
 
+import { useAuth } from '@/auth/AuthProvider'
+import { roleHome, type Role } from '@/auth/roles'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-const navItems = [{ to: '/', label: 'Home' }]
+/** Each Role sees only its own screens. Later tickets add entries here. */
+const navItems: Record<Role, { to: string; label: string }[]> = {
+  Patient: [{ to: roleHome.Patient, label: 'Home' }],
+  Doctor: [{ to: roleHome.Doctor, label: 'Home' }],
+  Receptionist: [{ to: roleHome.Receptionist, label: 'Home' }],
+  Admin: [{ to: roleHome.Admin, label: 'Home' }],
+}
 
 export function Layout() {
+  const { state, signOut } = useAuth()
+  const me = state.status === 'signedIn' ? state.me : null
+
   return (
     <div className="flex min-h-svh flex-col">
       <header className="border-b bg-card">
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-4">
-          <NavLink to="/" className="flex items-center gap-2 font-semibold">
+          <NavLink to={me ? roleHome[me.role] : '/'} className="flex items-center gap-2 font-semibold">
             <Stethoscope className="size-5 text-primary" />
             MediAssist
           </NavLink>
-          <nav className="flex gap-4 text-sm">
-            {navItems.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end
-                className={({ isActive }) =>
-                  cn('text-muted-foreground hover:text-foreground', isActive && 'text-foreground font-medium')
-                }
-              >
-                {item.label}
-              </NavLink>
-            ))}
+          <nav className="flex flex-1 gap-4 text-sm">
+            {me &&
+              navItems[me.role].map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end
+                  className={({ isActive }) =>
+                    cn('text-muted-foreground hover:text-foreground', isActive && 'text-foreground font-medium')
+                  }
+                >
+                  {item.label}
+                </NavLink>
+              ))}
           </nav>
+          {me && (
+            <div className="flex items-center gap-3">
+              <span className="hidden text-sm text-muted-foreground sm:inline">
+                {me.name || me.email} · {me.role}
+              </span>
+              <Button variant="outline" size="sm" onClick={() => void signOut()}>
+                <LogOut /> Sign out
+              </Button>
+            </div>
+          )}
         </div>
       </header>
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">

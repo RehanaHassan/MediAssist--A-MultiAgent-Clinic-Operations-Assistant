@@ -43,9 +43,9 @@ def mailer() -> FakeMailer:
 
 
 @pytest.fixture
-def app(settings: Settings) -> FastAPI:
-    # Later tickets pass the fakes into create_app (token_verifier, llm, mailer).
-    return create_app(settings)
+def app(settings: Settings, token_verifier: FakeTokenVerifier) -> FastAPI:
+    # Later tickets pass the other fakes into create_app too (llm, mailer).
+    return create_app(settings, token_verifier=token_verifier)
 
 
 @pytest.fixture

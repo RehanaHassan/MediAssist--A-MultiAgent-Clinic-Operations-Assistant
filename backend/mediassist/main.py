@@ -9,7 +9,9 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from mediassist import __version__
+from mediassist.api import auth as auth_routes
 from mediassist.api import health
+from mediassist.auth import FirebaseTokenVerifier, TokenVerifier
 from mediassist.clock import ClinicClock
 from mediassist.config import Settings, get_settings
 from mediassist.db import build_engine, build_session_factory, init_db
@@ -18,7 +20,8 @@ from mediassist.logging import configure_logging
 log = logging.getLogger("mediassist")
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, token_verifier: TokenVerifier | None = None) -> FastAPI:
+    """Build the app. Tests pass fakes for the external services (here: the token verifier)."""
     settings = settings or get_settings()
     configure_logging(settings.log_level)
 
@@ -36,6 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = build_session_factory(engine)
     app.state.clock = ClinicClock(settings.clinic_timezone)
+    app.state.token_verifier = token_verifier or FirebaseTokenVerifier(settings.firebase_service_account_path)
 
     app.add_middleware(
         CORSMiddleware,
@@ -64,6 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     app.include_router(health.router)
+    app.include_router(auth_routes.router)
 
     log.info("app_started", extra={"env": settings.app_env, "database": str(settings.database_path)})
     return app

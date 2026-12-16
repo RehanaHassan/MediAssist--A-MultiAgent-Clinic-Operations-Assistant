@@ -140,6 +140,13 @@ class Patient(Base):
     user: Mapped[User | None] = relationship(back_populates="patient")
     appointments: Mapped[list["Appointment"]] = relationship(back_populates="patient")
 
+    @property
+    def profile_complete(self) -> bool:
+        """Story 5: a Patient must give name, phone, age and gender before using the app."""
+        return bool(self.name.strip() and self.phone and self.phone.strip()) and (
+            self.age is not None and self.gender is not None
+        )
+
     __table_args__ = (
         CheckConstraint("age IS NULL OR (age >= 0 AND age <= 130)", name="ck_patient_age"),
         # A Walk-in Patient has no sign-in of their own.

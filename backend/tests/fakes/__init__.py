@@ -1,7 +1,7 @@
 """Test fakes for the three external dependencies (spec § Testing Decisions).
 
-They are placeholders in MA-01; the tickets that add the real interfaces fill them in:
-- FakeTokenVerifier  -> MA-03 (Firebase TokenVerifier)
+FakeTokenVerifier implements mediassist.auth.TokenVerifier (MA-03). The others are
+placeholders that the tickets adding the real interfaces fill in:
 - ScriptedLLM        -> MA-15 (LLM factory)
 - FakeMailer         -> MA-09 (Mailer)
 """

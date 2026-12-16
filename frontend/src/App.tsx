@@ -1,19 +1,45 @@
 import { createBrowserRouter, RouterProvider } from 'react-router'
 
+import { AuthProvider } from '@/auth/AuthProvider'
+import { PublicOnly, RequireRole, RootRedirect } from '@/auth/guards'
+import { roleHome, type Role } from '@/auth/roles'
 import { Layout } from '@/components/Layout'
-import { HomePage } from '@/pages/HomePage'
+import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
+import { RoleHomePage } from '@/pages/RoleHomePage'
+import { SignInPage } from '@/pages/SignInPage'
+import { SignUpPage } from '@/pages/SignUpPage'
+
+const roles: Role[] = ['Patient', 'Receptionist', 'Doctor', 'Admin']
 
 const router = createBrowserRouter([
+  { index: true, element: <RootRedirect /> },
+  {
+    element: <PublicOnly />,
+    children: [
+      { path: '/sign-in', element: <SignInPage /> },
+      { path: '/sign-up', element: <SignUpPage /> },
+      { path: '/forgot-password', element: <ForgotPasswordPage /> },
+    ],
+  },
   {
     element: <Layout />,
     children: [
-      { index: true, element: <HomePage /> },
+      // Every screen of a Role lives under its home path, behind its guard.
+      ...roles.map((role) => ({
+        path: roleHome[role],
+        element: <RequireRole role={role} />,
+        children: [{ index: true, element: <RoleHomePage role={role} /> }],
+      })),
       { path: '*', element: <NotFoundPage /> },
     ],
   },
 ])
 
 export default function App() {
-  return <RouterProvider router={router} />
+  return (
+    <AuthProvider>
+      <RouterProvider router={router} />
+    </AuthProvider>
+  )
 }

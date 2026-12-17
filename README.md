@@ -187,9 +187,21 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 - `GET /staff/{id}/deactivation-impact` and `/doctors/{id}/deactivation-impact` list the upcoming Booked Appointments a deactivation would cancel: Doctor and time only, no Patients. `POST .../deactivate` then:
   - stops the account (every call answers 403 `inactive`) and disables its Firebase sign-in;
   - for a Doctor, removes their Slots and cancels those Appointments as Cancelled by the Clinic, which emails the Patients and lists them on the Receptionist's Cancelled by the Clinic screen.
-- `AppointmentService.cancel_for_clinic` is the shared path for Clinic cancellations; Leave (MA-13) uses it too.
+- `AppointmentService.cancel_for_clinic` is the shared path for Clinic cancellations; Leave uses it too.
 - Every change is in the Activity Log (`create_staff`, `update_doctor`, `set_schedule`, `deactivate_staff`, and one `cancel` per Appointment), never with passwords. The Admin gets 403 on every Patients, Appointments and Visit Notes endpoint.
 - Creating accounts needs `FIREBASE_SERVICE_ACCOUNT_PATH`; without it these calls answer 503 `accounts_unavailable`. Staff now have a name and email on their user record; the backend adds the new columns to an existing database at start-up.
+
+## Leave and clinic holidays (Admin)
+
+- Screen: `/admin/leave`. Add Leave for one Doctor, or for All Doctors (a clinic holiday), with a date range and an optional reason. Before saving, a warning lists the Booked appointments it would cancel.
+- `GET /leave` lists current and upcoming Leave (`?include_past=true` for all). `POST /leave/preview` returns what saving would cancel (Doctor and time, no Patients) and changes nothing. `DELETE /leave/{id}` removes Leave.
+- The body for `POST /leave` and `/leave/preview` is `{doctor_id (null = every Doctor), start_date, end_date, reason}`. Dates are clinic dates, inclusive, up to 366 days, and not entirely in the past.
+- `POST /leave` is one transaction:
+  1. save the Leave;
+  2. cancel every Booked appointment inside it whose Slot has not started, as Cancelled by the Clinic;
+  3. queue a Cancelled email for each Patient with an email;
+  4. write one `cancel` Activity Log entry per appointment, plus `add_leave`.
+- Those days' Slots disappear and booking them is refused. The cancelled appointments show on the Receptionist's Cancelled by the Clinic list. Nothing is rebooked automatically, and removing Leave does not restore them.
 
 ## Activity Log
 

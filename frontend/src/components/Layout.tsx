@@ -23,6 +23,7 @@ const navItems: Record<Role, { to: string; label: string }[]> = {
   Admin: [
     { to: roleHome.Admin, label: 'Home' },
     { to: `${roleHome.Admin}/doctors`, label: 'Doctors' },
+    { to: `${roleHome.Admin}/leave`, label: 'Leave' },
     { to: `${roleHome.Admin}/staff`, label: 'Staff' },
     { to: `${roleHome.Admin}/activity-log`, label: 'Activity log' },
   ],

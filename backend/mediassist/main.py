@@ -10,7 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from mediassist import __version__
-from mediassist import appointments_agent
+from mediassist import appointments_agent, clinical_info_agent
 from mediassist import llm as llm_layer
 from mediassist.accounts import AccountService, FirebaseAccounts
 from mediassist.activity_log import ActivityLogHook
@@ -95,8 +95,8 @@ def create_app(
     app.state.visit_note_approvals = VisitNoteApprovals()
     # The search index over Reference Documents only: Visit Notes never go in (ADR 0004)
     app.state.reference_index = ReferenceIndex(settings.chroma_path, embedder or E5Embedder())
-    # Specialist agents the chat coordinator routes to; the Clinical Information agent comes later.
-    app.state.chat_agents: list[ChatAgent] = [appointments_agent.AGENT]
+    # Specialist agents the chat coordinator routes to.
+    app.state.chat_agents: list[ChatAgent] = [appointments_agent.AGENT, clinical_info_agent.AGENT]
     app.state.chat = ChatService(app, settings.database_path)
 
     app.add_middleware(

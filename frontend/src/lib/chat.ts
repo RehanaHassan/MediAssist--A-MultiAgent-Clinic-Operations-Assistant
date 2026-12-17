@@ -11,7 +11,22 @@ import { ApiError, api, apiRequest, readBody } from '@/lib/api'
 
 export type Conversation = { id: number; title: string; created_at: string }
 
-export type StoredMessage = { role: 'user' | 'assistant'; text: string; agent: string | null }
+/** A Reference Document an answer is drawn from (MA-22). */
+export type Citation = {
+  agent?: string
+  document_id?: number
+  document: string // the document's title
+  source_url?: string
+  source_date?: string | null
+  passage?: string // a short excerpt of the passage used
+}
+
+export type StoredMessage = {
+  role: 'user' | 'assistant'
+  text: string
+  agent: string | null
+  citations?: Citation[]
+}
 
 /** When an Appointment is (or was), as the backend sends it. */
 export type CardTime = { date: string; weekday: string; time: string }
@@ -38,9 +53,9 @@ export type ChatEvent =
   | { event: 'text_delta'; agent: string; text: string }
   | { event: 'tool_call'; agent: string; tool: string; call_id: string }
   | { event: 'tool_result'; agent: string; tool: string; call_id: string; ok: boolean }
-  | { event: 'citation'; [key: string]: unknown }
+  | ({ event: 'citation' } & Citation)
   | ({ event: 'confirmation_card' } & ConfirmationCard)
-  | { event: 'final_text'; agent: string | null; text: string }
+  | { event: 'final_text'; agent: string | null; text: string; citations?: Citation[] }
   | { event: 'error'; code: string; message: string }
 
 export const listConversations = () => api.get<Conversation[]>('/conversations')

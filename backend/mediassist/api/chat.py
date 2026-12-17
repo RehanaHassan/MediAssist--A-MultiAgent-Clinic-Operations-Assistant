@@ -70,6 +70,7 @@ class MessageOut(BaseModel):
     role: str  # "user" or "assistant"
     text: str
     agent: str | None  # which agent replied
+    citations: list[dict[str, Any]] = []  # Reference Documents the reply is drawn from (MA-22)
 
 
 class ConversationDetailOut(ConversationOut):

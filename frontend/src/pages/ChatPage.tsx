@@ -31,6 +31,7 @@ import {
   startConversation,
   type CardTime,
   type ChatEvent,
+  type Citation,
   type ConfirmationCard as Card,
   type Conversation,
 } from '@/lib/chat'
@@ -45,7 +46,7 @@ type ChatItem = {
   role: 'user' | 'assistant'
   text: string
   agentLabel?: string
-  citations: Record<string, unknown>[]
+  citations: Citation[]
   cards: CardItem[]
   error?: { code: string; message: string }
 }
@@ -100,7 +101,7 @@ export function ChatPage() {
         role: m.role,
         text: m.text,
         agentLabel: m.agent ? (AGENT_LABELS[m.agent] ?? m.agent) : undefined,
-        citations: [],
+        citations: m.citations ?? [],
         cards: [],
       }))
       if (detail.pending.length > 0) {
@@ -236,7 +237,7 @@ export function ChatPage() {
         break
       }
       case 'final_text':
-        update((item) => ({ ...item, text: event.text }))
+        update((item) => ({ ...item, text: event.text, citations: event.citations ?? item.citations }))
         break
       case 'error':
         update((item) => ({ ...item, error: { code: event.code, message: event.message } }))
@@ -404,16 +405,33 @@ function Bubble({
   )
 }
 
-/** Placeholder: the Clinical Information agent (MA-22) fills these in. */
-function CitationCard({ citation }: { citation: Record<string, unknown> }) {
-  const title = typeof citation.document === 'string' ? citation.document : 'Reference Document'
-  const passage = typeof citation.passage === 'string' ? citation.passage : null
+/** A Reference Document the answer is drawn from (MA-22), linking to its source. */
+function CitationCard({ citation }: { citation: Citation }) {
+  const title = citation.document || 'Reference Document'
+  const url = citation.source_url && /^https?:\/\//.test(citation.source_url) ? citation.source_url : null
   return (
     <div className="rounded-lg border px-3 py-2 text-xs">
       <p className="flex items-center gap-1.5 font-medium">
-        <BookOpen className="size-3.5" /> Source: {title}
+        <BookOpen className="size-3.5 shrink-0" />
+        <span>
+          Source:{' '}
+          {url ? (
+            <a href={url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+              {title}
+            </a>
+          ) : (
+            title
+          )}
+        </span>
       </p>
-      {passage && <p className="mt-1 text-muted-foreground">{passage}</p>}
+      {citation.passage && <p className="mt-1 text-muted-foreground">{citation.passage}</p>}
+      {(url || citation.source_date) && (
+        <p className="mt-1 truncate text-muted-foreground">
+          {url && new URL(url).hostname}
+          {url && citation.source_date && ' · '}
+          {citation.source_date && `checked ${citation.source_date}`}
+        </p>
+      )}
     </div>
   )
 }

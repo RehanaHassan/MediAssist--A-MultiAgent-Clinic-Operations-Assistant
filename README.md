@@ -253,7 +253,7 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 
 - Every Role has an **Assistant** screen (`/<role>/chat`). It has a conversation list, a **New chat** button, replies that stream in as they are written, and a line that says which agent is working and which tool is running. When every model is unavailable, the reply is the friendly "assistant is busy, please use the screens" message.
 - The chat is a LangGraph graph in the supervisor pattern (`mediassist.chat`):
-  - The coordinator answers itself or routes the message to a specialist agent on `app.state.chat_agents`: the Appointments and Records agent (below). The Clinical Information agent comes later.
+  - The coordinator answers itself or routes the message to a specialist agent on `app.state.chat_agents`: the Appointments and Records agent and the Clinical Information agent (both below).
   - Each agent is offered only to the Roles it serves, and its tools are built per caller.
   - Each Conversation is one checkpoint thread, saved by the SQLite checkpointer in the app's own database, so it is still there after signing out and in.
 - The REST routes:
@@ -266,7 +266,8 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
   - `citation`, `confirmation_card`;
   - `final_text`, which replaces the deltas;
   - `error`: `assistant_busy` with the busy message, or `chat_failed`.
-- Tool arguments and results are not streamed. The citation card is a placeholder until MA-22.
+- `final_text` also carries `citations` when the reply has any, and `GET /conversations/{id}` returns each reply's `citations`, so a reopened Conversation shows its citation cards again.
+- Tool arguments and results are not streamed.
 - Tests: `backend/tests/test_chat.py`.
 
 ## Coordinator: Red Flags, language and routing
@@ -277,8 +278,8 @@ The coordinator (`mediassist.coordinator`) handles every chat message in this or
 2. **The route call.** The coordinator model calls one `route` tool. It says whether the message is a Red Flag after all (the LLM's own check), the language (English or Roman Urdu) and each separate request in the message, with the agent that should handle it.
 3. **Routing.**
    - Appointments and records go to the Appointments and Records agent.
-   - Clinic and medicine information and SOAP drafting go to the Clinical Information agent.
-   - Diagnosis and "should I take this?" get a fixed redirect to a Doctor.
+   - Clinic, test-preparation and medicine information go to the Clinical Information agent.
+   - Diagnosis, "should I take this?" and "how much should I take?" get a fixed redirect to a Doctor.
    - Greetings and anything else the coordinator answers itself. So does a request for an agent the caller's Role isn't offered.
    - Every agent is told to reply in the user's language.
 4. **Compound Requests.** A message with two requests, such as "Book with Dr. Sara kal and what are the clinic timings?", is split. Each part goes to its agent, which sees only its own part. The answers are merged into one reply. A message with more than two requests is politely declined, with an explanation.
@@ -319,6 +320,19 @@ Information answers are drawn from, and cite, the **Reference Documents** only. 
 - **REST, Admin only** (everyone else gets 403): `GET /reference-documents` (with each document's chunk count), `POST /reference-documents` (multipart: `file`, `title`, `source_url`, `source_date`), `DELETE /reference-documents/{id}`. Uploading indexes the document; removing it deletes its file and all its chunks. Both are in the Activity Log (`upload_reference_document`, `remove_reference_document`), never with document text.
 - **Retrieval:** `app.state.reference_index.retrieve(query, k)` returns the best passages with their metadata and a similarity score. The model is multilingual, so Roman Urdu questions find English passages.
 - Tests: `backend/tests/test_reference_documents.py` (offline, with a fake embedder). The Roman Urdu check uses the real model and runs only once it is downloaded.
+
+## Clinical Information agent
+
+Every Role can ask about the Clinic, test preparation and medicines from the Assistant screen, in English or Roman Urdu (`mediassist.clinical_info_agent`). Answers come only from the Reference Documents (above) and always cite them.
+
+1. **Doctor-only questions first.** Personal dosing ("How many tablets should I take?", "Mujhe kitni goliyan leni chahiye?") and diagnosis ("What disease do I have?", "Mujhe kya bimari hai?") get the fixed redirect to a Doctor, with no LLM call, even if the coordinator sent them here. The phrase list is `backend/mediassist/data/doctor_only.json`; a `*` in a phrase stands for one to three words ("how much * should i take").
+2. **Retrieval.** The top 4 passages from the search index. If there are none, the reply is "I couldn't find this in our documents", with no LLM call.
+3. **One answer call.** The model gets the numbered passages and must call the `answer` tool with its answer, the numbers of the passages it used, and `needs_doctor`.
+4. **Checked in code, not just the prompt.** An answer that names no real passage, plain text instead of the tool call, or bad arguments all become the "couldn't find" reply, so every information answer has at least one citation. `needs_doctor` gets the redirect.
+- **Medicine Information** covers uses, common side effects, storage, precautions and interactions as the leaflet states them. Never how much to take.
+- **Citations:** one `citation` event per Reference Document used: `document` (title), `source_url`, `source_date`, `document_id` and a short `passage` excerpt. The chat shows them as cards under the answer, linking to the source.
+- The agent has no tools and no database access. It reads only the search index, which never holds Visit Notes.
+- Tests: `backend/tests/test_clinical_info_agent.py` (scripted LLM, fake embedder).
 
 ## Coming later
 

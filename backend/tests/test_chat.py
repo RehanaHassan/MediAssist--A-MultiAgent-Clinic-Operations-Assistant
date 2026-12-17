@@ -191,10 +191,10 @@ def test_messages_are_kept_and_sent_back_to_the_model(client, as_, scripted_llm)
     prompt = scripted_llm.calls[-1]
     assert [m.content for m in prompt[1:]] == ["Hi", "Hello Ali.", "What did I say?"]
     assert client.get(f"/conversations/{conversation_id}", headers=headers).json()["messages"] == [
-        {"role": "user", "text": "Hi", "agent": None},
-        {"role": "assistant", "text": "Hello Ali.", "agent": "coordinator"},
-        {"role": "user", "text": "What did I say?", "agent": None},
-        {"role": "assistant", "text": "You said hi.", "agent": "coordinator"},
+        {"role": "user", "text": "Hi", "agent": None, "citations": []},
+        {"role": "assistant", "text": "Hello Ali.", "agent": "coordinator", "citations": []},
+        {"role": "user", "text": "What did I say?", "agent": None, "citations": []},
+        {"role": "assistant", "text": "You said hi.", "agent": "coordinator", "citations": []},
     ]
 
 
@@ -274,8 +274,8 @@ def test_hand_over_to_an_agent_and_its_tools(app, client, as_, people, scripted_
     assert all("doctor_id" not in data and '"slots"' not in json.dumps(data) for _, data in sequence)
     # Only the user's message and the final reply are shown later.
     assert client.get(f"/conversations/{conversation_id}", headers=headers).json()["messages"] == [
-        {"role": "user", "text": "Is Dr. Sara free?", "agent": None},
-        {"role": "assistant", "text": "Dr. Sara Khan is free at 09:00.", "agent": "appointments"},
+        {"role": "user", "text": "Is Dr. Sara free?", "agent": None, "citations": []},
+        {"role": "assistant", "text": "Dr. Sara Khan is free at 09:00.", "agent": "appointments", "citations": []},
     ]
 
 

@@ -96,7 +96,7 @@ def test_keyword_red_flags_get_the_emergency_reply_without_an_llm_call(client, a
     assert "1122" in reply and CLINIC[1] in reply
     # The Emergency Reply is kept in the Conversation like any reply.
     messages = client.get(f"/conversations/{conversation_id}", headers=headers).json()["messages"]
-    assert messages[-1] == {"role": "assistant", "text": reply, "agent": "coordinator"}
+    assert messages[-1] == {"role": "assistant", "text": reply, "agent": "coordinator", "citations": []}
 
 
 def test_every_message_is_checked_not_only_the_first(client, as_, scripted_llm):
@@ -250,8 +250,8 @@ def test_a_compound_request_is_split_routed_and_merged_into_one_reply(client, as
 
     # The Conversation shows one reply for the one message.
     assert client.get(f"/conversations/{conversation_id}", headers=headers).json()["messages"] == [
-        {"role": "user", "text": message, "agent": None},
-        {"role": "assistant", "text": reply, "agent": "coordinator"},
+        {"role": "user", "text": message, "agent": None, "citations": []},
+        {"role": "assistant", "text": reply, "agent": "coordinator", "citations": []},
     ]
 
 

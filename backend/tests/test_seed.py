@@ -105,6 +105,7 @@ def test_seeds_two_weeks_of_history_and_upcoming_bookings(seeded, db_session, cl
     assert all(a.visit_note is not None for a in past if a.status == AppointmentStatus.COMPLETED)
     assert all(a.visit_note is None for a in appointments if a.status != AppointmentStatus.COMPLETED)
     assert sum(a.status == AppointmentStatus.BOOKED for a in upcoming) >= 20
+    assert all(a.created_at < NOW_UTC and a.updated_at <= NOW_UTC for a in appointments if a.slot_start > now)
 
 
 # --- Acceptance: every account signs in and lands on its Role's screen ------------

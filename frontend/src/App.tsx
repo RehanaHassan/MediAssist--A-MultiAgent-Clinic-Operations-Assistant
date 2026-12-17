@@ -10,6 +10,10 @@ import { ActivityLogPage } from '@/pages/admin/ActivityLogPage'
 import { BookPage } from '@/pages/patient/BookPage'
 import { MyAppointmentsPage } from '@/pages/patient/MyAppointmentsPage'
 import { ProfilePage } from '@/pages/patient/ProfilePage'
+import { CalendarPage } from '@/pages/reception/CalendarPage'
+import { ClinicCancelledPage } from '@/pages/reception/ClinicCancelledPage'
+import { PatientsPage } from '@/pages/reception/PatientsPage'
+import { TodayPage } from '@/pages/reception/TodayPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 import { RoleHomePage } from '@/pages/RoleHomePage'
 import { SignInPage } from '@/pages/SignInPage'
@@ -20,6 +24,7 @@ const roles: Role[] = ['Patient', 'Receptionist', 'Doctor', 'Admin']
 /** A Role's home screen, where a later ticket has built one (the rest keep the placeholder). */
 const homes: Partial<Record<Role, ReactNode>> = {
   Patient: <MyAppointmentsPage />,
+  Receptionist: <TodayPage />,
 }
 
 /** Screens under each Role's home path (relative), added by later tickets. */
@@ -27,6 +32,11 @@ const roleScreens: Partial<Record<Role, { path: string; element: ReactNode }[]>>
   Patient: [
     { path: 'book', element: <BookPage /> },
     { path: 'profile', element: <ProfilePage /> },
+  ],
+  Receptionist: [
+    { path: 'calendar', element: <CalendarPage /> },
+    { path: 'patients', element: <PatientsPage /> },
+    { path: 'cancelled', element: <ClinicCancelledPage /> },
   ],
   Admin: [{ path: 'activity-log', element: <ActivityLogPage /> }],
 }

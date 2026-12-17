@@ -14,7 +14,12 @@ const navItems: Record<Role, { to: string; label: string }[]> = {
     { to: patientProfilePath, label: 'Profile' },
   ],
   Doctor: [{ to: roleHome.Doctor, label: 'Home' }],
-  Receptionist: [{ to: roleHome.Receptionist, label: 'Home' }],
+  Receptionist: [
+    { to: roleHome.Receptionist, label: 'Today' },
+    { to: `${roleHome.Receptionist}/calendar`, label: 'Calendar' },
+    { to: `${roleHome.Receptionist}/patients`, label: 'Patients' },
+    { to: `${roleHome.Receptionist}/cancelled`, label: 'Cancelled by Clinic' },
+  ],
   Admin: [
     { to: roleHome.Admin, label: 'Home' },
     { to: `${roleHome.Admin}/activity-log`, label: 'Activity log' },

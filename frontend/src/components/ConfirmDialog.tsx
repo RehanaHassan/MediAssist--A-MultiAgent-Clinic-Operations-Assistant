@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { Loader2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 type Props = {
   open: boolean
@@ -11,6 +12,10 @@ type Props = {
   cancelLabel?: string
   destructive?: boolean
   busy?: boolean
+  /** Keeps the confirm button off until the person has chosen what it acts on. */
+  confirmDisabled?: boolean
+  /** Room for a form or a list, not just a sentence. */
+  wide?: boolean
   onConfirm: () => void
   onCancel: () => void
 }
@@ -28,6 +33,8 @@ export function ConfirmDialog({
   cancelLabel = 'Go back',
   destructive,
   busy,
+  confirmDisabled,
+  wide,
   onConfirm,
   onCancel,
 }: Props) {
@@ -54,7 +61,10 @@ export function ConfirmDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="relative w-full max-w-sm space-y-4 rounded-xl border bg-card p-5 shadow-lg"
+        className={cn(
+          'relative max-h-[90svh] w-full space-y-4 overflow-y-auto rounded-xl border bg-card p-5 shadow-lg',
+          wide ? 'max-w-lg' : 'max-w-sm',
+        )}
       >
         <h2 id={titleId} className="text-lg font-semibold">
           {title}
@@ -64,7 +74,7 @@ export function ConfirmDialog({
           <Button ref={cancelRef} variant="outline" disabled={busy} onClick={onCancel}>
             {cancelLabel}
           </Button>
-          <Button variant={destructive ? 'destructive' : 'default'} disabled={busy} onClick={onConfirm}>
+          <Button variant={destructive ? 'destructive' : 'default'} disabled={busy || confirmDisabled} onClick={onConfirm}>
             {busy && <Loader2 className="animate-spin" />}
             {confirmLabel}
           </Button>

@@ -51,6 +51,7 @@ class AppointmentOut(BaseModel):
     id: int
     patient_id: int
     patient_name: str
+    patient_phone: str | None
     doctor_id: int
     doctor_name: str
     specialty: str
@@ -68,6 +69,7 @@ class AppointmentOut(BaseModel):
             id=appointment.id,
             patient_id=appointment.patient_id,
             patient_name=appointment.patient.name,
+            patient_phone=appointment.patient.phone,
             doctor_id=appointment.doctor_id,
             doctor_name=appointment.doctor.name,
             specialty=appointment.doctor.specialty,
@@ -106,12 +108,20 @@ def list_appointments(
     date_from: date | None = None,
     date_to: date | None = None,
     status: AppointmentStatus | None = None,
+    cancelled_by: CancelledBy | None = None,
     caller: Caller = Depends(get_caller),
     service: AppointmentService = Depends(get_service),
 ) -> list[AppointmentOut]:
-    """Patients get their own; Receptionists and Doctors get all, filtered."""
+    """Patients get their own; Receptionists and Doctors get all, filtered.
+    `cancelled_by=Clinic` lists the Appointments the Clinic cancelled (story 43)."""
     appointments = service.list(
-        caller, patient_id=patient_id, doctor_id=doctor_id, date_from=date_from, date_to=date_to, status=status
+        caller,
+        patient_id=patient_id,
+        doctor_id=doctor_id,
+        date_from=date_from,
+        date_to=date_to,
+        status=status,
+        cancelled_by=cancelled_by,
     )
     return [AppointmentOut.of(a) for a in appointments]
 

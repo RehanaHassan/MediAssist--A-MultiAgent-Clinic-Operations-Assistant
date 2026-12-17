@@ -27,6 +27,7 @@ export type Appointment = {
   id: number
   patient_id: number
   patient_name: string
+  patient_phone: string | null
   doctor_id: number
   doctor_name: string
   specialty: string

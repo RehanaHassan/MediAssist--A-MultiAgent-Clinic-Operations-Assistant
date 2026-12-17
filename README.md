@@ -143,6 +143,25 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 - `/patient/book`: Doctor → day (today to today + 14) → free Slot → confirmation dialog → result. `?reschedule=<id>` moves that Appointment instead (same Doctor). Nothing changes until the confirm button is clicked; booking-rule refusals are shown in plain language.
 - Built for phone-sized screens too.
 
+## Receptionist screens
+
+- `/reception`: today's Appointments for every Doctor, with Book, Reschedule, Cancel and Mark No-show. Mark No-show is enabled only once the Slot has passed.
+- `/reception/calendar`: the Clinic Calendar, every Doctor's free Slots and Appointments by day or week, filtered by Doctor.
+  - Clicking a free Slot books it for any Patient: search for them, or register a Walk-in in the same dialog.
+  - `?reschedule=<id>` moves that Appointment, `?rebook=<id>` rebooks one the Clinic cancelled, and `?patient=<id>` books for that Patient.
+- `/reception/patients`: find any Patient and edit their contact details, or register a Walk-in.
+- `/reception/cancelled`: Appointments Cancelled by the Clinic, with the Patient's number and a Rebook action.
+- Receptionists have no way to reach Visit Notes, on screen or through the API.
+
+## Patients
+
+- `GET /patients?search=` (Receptionist, Doctor): up to 20 Patients whose name (from the start of a word), mobile number or CNIC matches.
+- `GET /patients/{id}`: Receptionists and Doctors read any Patient; a Patient reads only their own (another Patient's is 404); the Admin gets 403.
+- `POST /patients/walk-in` (Receptionist): name, mobile, age, gender and an optional CNIC; no email and no sign-in. The same name and mobile twice is refused (409).
+- `PUT /patients/{id}` (Receptionist): contact details of any Patient; the email (from sign-in) is not editable.
+- Nothing here returns Visit Notes. Registrations and edits are recorded in the Activity Log, with field names only.
+- `GET /appointments?cancelled_by=Clinic` lists Appointments the Clinic cancelled. Each Appointment now carries `patient_phone`.
+
 ## Doctors and Slots
 
 - Slots are computed, never stored: `mediassist.slots.compute_slots(session, doctor, DateRange(start, end), now=clock.now())` returns a Doctor's free 15-minute Slots from their Weekly Schedule, minus Leave (their own and clinic-wide), minus Slots holding a Booked Appointment, minus Slots that have started, within today to today + 14 days (clinic time, `CLINIC_TIMEZONE`). Inactive Doctors have none. Screens, the Appointment service and the MCP tools all use it.

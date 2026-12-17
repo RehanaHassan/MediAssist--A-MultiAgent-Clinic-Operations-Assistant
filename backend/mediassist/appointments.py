@@ -22,7 +22,7 @@ A Patient asking for another Patient's Appointment gets "not found", so the
 response does not reveal that it exists.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Protocol
@@ -331,8 +331,18 @@ class AppointmentService:
 
         return self._run("no_show", caller, {"appointment_id": appointment_id}, run)
 
-    def complete(self, caller: Caller, appointment_id: int) -> Appointment:
-        """Booked -> Completed. Called when the Doctor saves the Visit Note (MA-14 / MA-23)."""
+    def complete(
+        self,
+        caller: Caller,
+        appointment_id: int,
+        *,
+        with_completion: Callable[[Appointment], None] | None = None,
+    ) -> Appointment:
+        """Booked -> Completed. Called when the Doctor saves the Visit Note (MA-14 / MA-23).
+
+        `with_completion` runs inside the same transaction once the checks pass, so
+        whatever it adds (the Visit Note) commits or rolls back with the change. It
+        may raise an AppointmentError to refuse."""
 
         def run() -> AppointmentChange:
             if caller.role != Role.DOCTOR:
@@ -341,6 +351,8 @@ class AppointmentService:
             if appointment.doctor_id != caller.doctor_id:
                 raise Forbidden("Only the Appointment's Doctor can complete it.")
             _transition(appointment, AppointmentStatus.COMPLETED)
+            if with_completion is not None:
+                with_completion(appointment)
             self.session.flush()
             return AppointmentChange("complete", caller, appointment)
 

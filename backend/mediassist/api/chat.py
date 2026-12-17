@@ -7,7 +7,8 @@ assistant can do depends on the Role (mediassist.chat).
 - POST /chat/{conversation_id}   send a message; the reply streams as Server-Sent Events
 - POST /chat/{conversation_id}/confirm
                                  Confirm or Cancel a waiting Confirmation card (MA-20); the
-                                 rest of the turn streams like a reply
+                                 rest of the turn streams like a reply. A Visit Note approval
+                                 card (MA-23) sends the Doctor's edited SOAP text as `soap`
 
 Another user's Conversation is 404, like one that does not exist. Answering a card that
 no longer waits (answered already, say) is 409 nothing_to_confirm.
@@ -32,6 +33,7 @@ from mediassist.models import Conversation, User
 router = APIRouter(tags=["chat"])
 
 MAX_MESSAGE_LENGTH = 2000
+MAX_SECTION_LENGTH = 5000
 
 
 def get_caller(user: User = Depends(current_user)) -> Caller:
@@ -78,9 +80,19 @@ class ConversationDetailOut(ConversationOut):
     pending: list[dict[str, Any]]  # Confirmation cards still waiting for Confirm or Cancel
 
 
+class SoapEdits(BaseModel):
+    """The Doctor's edited SOAP Draft on a Visit Note approval card (MA-23)."""
+
+    subjective: str = Field(default="", max_length=MAX_SECTION_LENGTH)
+    objective: str = Field(default="", max_length=MAX_SECTION_LENGTH)
+    assessment: str = Field(default="", max_length=MAX_SECTION_LENGTH)
+    plan: str = Field(default="", max_length=MAX_SECTION_LENGTH)
+
+
 class ConfirmIn(BaseModel):
     interrupt_id: str = Field(min_length=1, max_length=200)
     confirmed: bool  # true: Confirm; false: Cancel
+    soap: SoapEdits | None = None  # a Visit Note approval card: the text the Doctor approves
 
 
 class ChatIn(BaseModel):
@@ -152,7 +164,13 @@ def confirm(
     """The user's answer to a Confirmation card. Only Confirm lets the write run."""
     conversation = service.get(caller, conversation_id)  # 404 for someone else's
     return StreamingResponse(
-        chat.resume(caller, conversation.id, body.interrupt_id, body.confirmed),
+        chat.resume(
+            caller,
+            conversation.id,
+            body.interrupt_id,
+            body.confirmed,
+            edits={"soap": body.soap.model_dump()} if body.soap is not None else None,
+        ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

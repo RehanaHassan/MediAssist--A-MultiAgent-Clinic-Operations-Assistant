@@ -12,7 +12,8 @@ in SQLite, streamed to the browser as Server-Sent Events.
 The coordinator (MA-19, `mediassist.coordinator`) checks Red Flag keywords first, then
 makes one `route` call: Red Flag or not, the user's language, and up to two parts, each
 for one of the specialist agents registered on `app.state.chat_agents` (the
-Appointments and Records agent, MA-20; the Clinical Information agent, MA-22), for a
+Appointments and Records agent, MA-20; the Clinical Information agent, MA-22, and its
+SOAP Draft for Doctors, MA-23), for a
 Doctor (a fixed redirect), or for itself. Each agent is offered only to the Roles it
 serves, and its tools are built per caller, so a tool never takes the caller's identity
 from the model.
@@ -20,7 +21,8 @@ from the model.
 A write waits for the user (MA-20): the tool pauses the graph with a LangGraph
 interrupt, the turn ends with a `confirmation_card`, and `ChatService.resume` carries
 on with Confirm or Cancel. Cancel ends the part with a fixed reply and changes
-nothing; a new message while a card waits counts as Cancel.
+nothing; a new message while a card waits counts as Cancel. A Visit Note approval card
+(MA-23) also carries the Doctor's edits of the SOAP Draft back with Confirm.
 
 Each Conversation is one checkpoint thread (`conversation-<id>`); the checkpointer
 writes to the app's own SQLite database, so a Conversation is there again after
@@ -574,17 +576,27 @@ class ChatService:
         """One turn as SSE frames. The caller must already own the Conversation."""
         return self._run(caller, conversation_id, lambda: {"messages": [HumanMessage(message)]}, cancel_waiting=True)
 
-    def resume(self, caller: Caller, conversation_id: int, interrupt_id: str, confirmed: bool) -> Iterator[str]:
+    def resume(
+        self,
+        caller: Caller,
+        conversation_id: int,
+        interrupt_id: str,
+        confirmed: bool,
+        *,
+        edits: dict[str, Any] | None = None,
+    ) -> Iterator[str]:
         """Confirm or Cancel a waiting card; the rest of the turn as SSE frames. Raises
-        NothingToConfirm if no card with that id waits (already answered, say)."""
+        NothingToConfirm if no card with that id waits (already answered, say).
+
+        `edits` carries what the user changed on the card before confirming: the
+        Doctor's edited SOAP Draft on a Visit Note approval card (MA-23)."""
         graph = self._graph(caller)
         config = self._config(conversation_id)
         if interrupt_id not in {card["interrupt_id"] for card in self._cards(graph, config)}:
             raise NothingToConfirm()
         log.info("chat_confirmation", extra={"conversation_id": conversation_id, "confirmed": confirmed})
-        return self._run(
-            caller, conversation_id, lambda: Command(resume={interrupt_id: {CONFIRMED: confirmed}}), graph=graph
-        )
+        answer: dict[str, Any] = {CONFIRMED: confirmed, **(edits or {})}
+        return self._run(caller, conversation_id, lambda: Command(resume={interrupt_id: answer}), graph=graph)
 
     def _run(
         self,

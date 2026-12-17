@@ -13,6 +13,7 @@ import {
   Bot,
   CalendarCheck,
   Check,
+  FileText,
   Loader2,
   MessageSquarePlus,
   SendHorizontal,
@@ -22,6 +23,8 @@ import {
 
 import { FormError } from '@/components/AuthLayout'
 import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import { errorMessage } from '@/lib/api'
 import {
   answerCard,
@@ -36,6 +39,7 @@ import {
   type Conversation,
 } from '@/lib/chat'
 import { cn } from '@/lib/utils'
+import { emptySoap, soapSections, type SoapForm } from '@/lib/visitNotes'
 
 /** A Confirmation card on screen, with what the user did with it. */
 type CardItem = Card & { answer?: 'answering' | 'confirmed' | 'cancelled' }
@@ -193,7 +197,7 @@ export function ChatPage() {
   }
 
   /** Confirm or Cancel a card; the rest of the turn streams in as a new reply. */
-  const onAnswer = async (card: CardItem, confirmed: boolean) => {
+  const onAnswer = async (card: CardItem, confirmed: boolean, soap?: SoapForm) => {
     if (activeId === null || running) return
     const conversationId = activeId
     const mark = (answer: CardItem['answer']) =>
@@ -205,7 +209,7 @@ export function ChatPage() {
       )
     mark('answering')
     const ok = await runTurn(null, (onEvent, signal) =>
-      answerCard(conversationId, card.interrupt_id, confirmed, onEvent, signal),
+      answerCard(conversationId, card.interrupt_id, confirmed, onEvent, signal, soap),
     )
     mark(ok ? (confirmed ? 'confirmed' : 'cancelled') : undefined)
   }
@@ -367,7 +371,7 @@ function Bubble({
   item: ChatItem
   running: boolean
   busy: boolean
-  onAnswer: (card: CardItem, confirmed: boolean) => void
+  onAnswer: (card: CardItem, confirmed: boolean, soap?: SoapForm) => void
 }) {
   if (item.role === 'user') {
     return (
@@ -389,9 +393,13 @@ function Bubble({
       {item.citations.map((citation, index) => (
         <CitationCard key={index} citation={citation} />
       ))}
-      {item.cards.map((card) => (
-        <ConfirmationCard key={card.interrupt_id} card={card} busy={busy} onAnswer={onAnswer} />
-      ))}
+      {item.cards.map((card) =>
+        card.action === 'visit_note' ? (
+          <VisitNoteCard key={card.interrupt_id} card={card} busy={busy} onAnswer={onAnswer} />
+        ) : (
+          <ConfirmationCard key={card.interrupt_id} card={card} busy={busy} onAnswer={onAnswer} />
+        ),
+      )}
       {item.error && (
         <p
           role="alert"
@@ -465,7 +473,7 @@ function ConfirmationCard({
 }: {
   card: CardItem
   busy: boolean
-  onAnswer: (card: CardItem, confirmed: boolean) => void
+  onAnswer: (card: CardItem, confirmed: boolean, soap?: SoapForm) => void
 }) {
   const language = card.language === 'roman_urdu' ? 'roman_urdu' : 'english'
   const title = (CARD_TITLES[card.action] ?? OTHER_TITLE)[language]
@@ -505,6 +513,79 @@ function ConfirmationCard({
       ) : (
         <p className="text-xs text-muted-foreground">
           {card.answer === 'confirmed' ? 'Confirmed.' : 'Cancelled: nothing was changed.'}
+        </p>
+      )}
+    </section>
+  )
+}
+
+/** MA-23: the SOAP Draft for the Doctor to edit. Only the text in the fields when the
+ * Doctor clicks "Approve and save" is saved as the Visit Note; Cancel saves nothing. */
+function VisitNoteCard({
+  card,
+  busy,
+  onAnswer,
+}: {
+  card: CardItem
+  busy: boolean
+  onAnswer: (card: CardItem, confirmed: boolean, soap?: SoapForm) => void
+}) {
+  const [form, setForm] = useState<SoapForm>({ ...emptySoap, ...card.draft })
+  const waiting = card.answer === undefined
+  const editable = waiting && !busy
+  const id = (key: string) => `card-${card.interrupt_id}-${key}`
+
+  return (
+    <section
+      aria-label="Visit Note approval"
+      className={cn('space-y-3 rounded-lg border px-3 py-3 text-sm', waiting && 'border-primary/60 bg-primary/5')}
+    >
+      <p className="flex items-center gap-1.5 font-medium">
+        <FileText className="size-4 text-primary" /> Approve this Visit Note?
+      </p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+        {card.patient && (
+          <div className="contents">
+            <dt className="text-muted-foreground">Patient</dt>
+            <dd>{card.patient}</dd>
+          </div>
+        )}
+        {card.date && (
+          <div className="contents">
+            <dt className="text-muted-foreground">When</dt>
+            <dd>{formatWhen(card)}</dd>
+          </div>
+        )}
+      </dl>
+      <p className="text-xs text-muted-foreground">AI draft: check and edit every section. Only what you approve is saved.</p>
+      {soapSections.map(({ key, label }) => (
+        <div key={key} className="space-y-1">
+          <Label htmlFor={id(key)}>{label}</Label>
+          <Textarea
+            id={id(key)}
+            rows={key === 'plan' ? 3 : 2}
+            maxLength={5000}
+            value={form[key]}
+            readOnly={!editable}
+            onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+          />
+        </div>
+      ))}
+      {waiting || card.answer === 'answering' ? (
+        <div className="space-y-2">
+          {!form.plan.trim() && <p className="text-xs text-destructive">Write the Plan: it is what the Patient sees.</p>}
+          <div className="flex gap-2">
+            <Button size="sm" disabled={busy || !form.plan.trim()} onClick={() => onAnswer(card, true, form)}>
+              {card.answer === 'answering' ? <Loader2 className="animate-spin" /> : <Check />} Approve and save
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => onAnswer(card, false)}>
+              <X /> Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {card.answer === 'confirmed' ? 'Approved.' : 'Cancelled: nothing was saved.'}
         </p>
       )}
     </section>

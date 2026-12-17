@@ -1,7 +1,10 @@
 """Visit Notes over REST. Every rule lives in mediassist.visit_notes.
 
 - GET  /patients/{patient_id}/history          Doctor: all Appointments + full Visit Notes
+- POST /appointments/{appointment_id}/soap-draft Doctor, own Booked Appointment: draft S/O/A/P from
+                                                a Consultation Note (MA-23); saves nothing
 - POST /appointments/{appointment_id}/visit-note Doctor, own Booked Appointment: save S/O/A/P
+                                                (on the screen, "Approve and save" of the edited draft)
 - GET  /visit-notes/plans                       Patient: date, Doctor and Plan of own visits
 
 Each endpoint refuses every other Role before the request body is read (403, never
@@ -11,7 +14,7 @@ Each endpoint refuses every other Role before the request body is read (403, nev
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from mediassist.api.appointments import AppointmentOut
@@ -21,6 +24,7 @@ from mediassist.auth import require_role
 from mediassist.clock import ClinicClock, get_clock
 from mediassist.db import get_session
 from mediassist.models import Role, User, VisitNote
+from mediassist.soap_draft import MAX_NOTE_LENGTH, SoapDraftService
 from mediassist.visit_notes import SoapText, VisitNoteService
 
 router = APIRouter(tags=["visit notes"])
@@ -45,7 +49,36 @@ def get_service(
     return VisitNoteService(session, clock, appointments)
 
 
+def get_draft_service(
+    request: Request,
+    session: Session = Depends(get_session),
+    clock: ClinicClock = Depends(get_clock),
+) -> SoapDraftService:
+    appointments = AppointmentService(session, clock, hooks=request.app.state.appointment_hooks)
+    return SoapDraftService(session, clock, appointments, request.app.state.llm)
+
+
 # --- Schemas ----------------------------------------------------------------
+
+
+class SoapDraftIn(BaseModel):
+    consultation_note: str = Field(min_length=1, max_length=MAX_NOTE_LENGTH)
+
+    @field_validator("consultation_note")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Type or paste the Consultation Note.")
+        return value.strip()
+
+
+class SoapDraftOut(BaseModel):
+    """A draft for the Doctor to edit. Not saved anywhere."""
+
+    subjective: str
+    objective: str
+    assessment: str
+    plan: str
 
 
 class VisitNoteIn(BaseModel):
@@ -127,6 +160,19 @@ def patient_history(
             )
             for a in history.appointments
         ],
+    )
+
+
+@router.post("/appointments/{appointment_id}/soap-draft", response_model=SoapDraftOut)
+def soap_draft(
+    appointment_id: int,
+    body: SoapDraftIn,
+    caller: Caller = Depends(_doctor),
+    service: SoapDraftService = Depends(get_draft_service),
+) -> SoapDraftOut:
+    draft = service.draft(caller, appointment_id, body.consultation_note)
+    return SoapDraftOut(
+        subjective=draft.subjective, objective=draft.objective, assessment=draft.assessment, plan=draft.plan
     )
 
 

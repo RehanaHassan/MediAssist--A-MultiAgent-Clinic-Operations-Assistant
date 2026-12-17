@@ -253,7 +253,7 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 
 - Every Role has an **Assistant** screen (`/<role>/chat`). It has a conversation list, a **New chat** button, replies that stream in as they are written, and a line that says which agent is working and which tool is running. When every model is unavailable, the reply is the friendly "assistant is busy, please use the screens" message.
 - The chat is a LangGraph graph in the supervisor pattern (`mediassist.chat`):
-  - The coordinator answers itself or routes the message to a specialist agent on `app.state.chat_agents`: the Appointments and Records agent and the Clinical Information agent (both below).
+  - The coordinator answers itself or routes the message to a specialist agent on `app.state.chat_agents`: the Appointments and Records agent, the Clinical Information agent and, for Doctors, its SOAP Draft (all below).
   - Each agent is offered only to the Roles it serves, and its tools are built per caller.
   - Each Conversation is one checkpoint thread, saved by the SQLite checkpointer in the app's own database, so it is still there after signing out and in.
 - The REST routes:
@@ -279,6 +279,7 @@ The coordinator (`mediassist.coordinator`) handles every chat message in this or
 3. **Routing.**
    - Appointments and records go to the Appointments and Records agent.
    - Clinic, test-preparation and medicine information go to the Clinical Information agent.
+   - A Doctor's Consultation Note to turn into a Visit Note goes to the SOAP Draft (Doctors only).
    - Diagnosis, "should I take this?" and "how much should I take?" get a fixed redirect to a Doctor.
    - Greetings and anything else the coordinator answers itself. So does a request for an agent the caller's Role isn't offered.
    - Every agent is told to reply in the user's language.
@@ -333,6 +334,22 @@ Every Role can ask about the Clinic, test preparation and medicines from the Ass
 - **Citations:** one `citation` event per Reference Document used: `document` (title), `source_url`, `source_date`, `document_id` and a short `passage` excerpt. The chat shows them as cards under the answer, linking to the source.
 - The agent has no tools and no database access. It reads only the search index, which never holds Visit Notes.
 - Tests: `backend/tests/test_clinical_info_agent.py` (scripted LLM, fake embedder).
+
+## SOAP Draft → Visit Note approval
+
+Doctors spend less time writing notes, and nothing AI-written is saved without their approval (`mediassist.soap_draft`, Purpose `soap_draft`).
+
+- **On the Visit Note screen** (`/doctor/visit-note/<appointment id>`):
+  1. Type or paste the **Consultation Note**.
+  2. **Generate SOAP Draft** calls `POST /appointments/{id}/soap-draft` with `{"consultation_note": "..."}`. The model fills Subjective, Objective, Assessment and Plan from the note only, never adding findings, diagnoses or doses of its own.
+  3. Edit the four fields.
+  4. **Approve and save** posts the fields as they are to `POST /appointments/{id}/visit-note` (the Visit Note service, MA-14).
+- **In chat, for Doctors:** paste the note and say which Appointment it is for ("SOAP draft for Ali Raza's 9:00 appointment: ..."). The agent finds the Appointment with read-only MCP tools and ends the turn with an approval card holding the editable draft. **Approve and save** sends the edited text back with the Confirm (`POST /chat/{id}/confirm` with `soap`). The backend records a Visit Note approval of exactly that text, and the `add_visit_note` MCP tool (MA-17) saves it. Cancel saves nothing.
+- **Either way**, approval saves the Visit Note with `approved_by` and `approved_at` and marks the Appointment Completed in one transaction. The saved note is the Doctor's edited text, not the draft.
+- **Only the Appointment's own Doctor**, and only while it is Booked, can draft or approve. Everyone else gets 403 before any model call, and in chat another Doctor's Appointment gets no card.
+- **Nothing AI-written is stored until approval.** Generating a draft writes nothing to the Visit Note table. The Activity Log gets a `generate_soap_draft` entry with ids and lengths only, never the note or draft text.
+- No usable draft from the model is `502 draft_failed`; no model available is `503 assistant_busy`. Either way the Doctor can still write the note by hand.
+- Tests: `backend/tests/test_soap_draft.py` (scripted LLM).
 
 ## Coming later
 

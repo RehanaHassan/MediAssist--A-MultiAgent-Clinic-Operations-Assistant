@@ -1,5 +1,6 @@
-/** Visit Notes as the Doctor and Patient screens use them (MA-14). */
+/** Visit Notes as the Doctor and Patient screens use them (MA-14), and the SOAP Draft (MA-23). */
 
+import { api } from '@/lib/api'
 import type { Appointment } from '@/lib/clinic'
 import type { Patient } from '@/lib/patients'
 
@@ -35,6 +36,13 @@ export type VisitPlan = {
 }
 
 export type SoapForm = Pick<VisitNote, 'subjective' | 'objective' | 'assessment' | 'plan'>
+
+/** POST /appointments/{id}/soap-draft: an AI draft from the Consultation Note. Nothing is
+ * saved: the Doctor edits it, and "Approve and save" posts the edited text as the Visit Note. */
+export const generateSoapDraft = (appointmentId: number, consultationNote: string) =>
+  api.post<SoapForm>(`/appointments/${appointmentId}/soap-draft`, { consultation_note: consultationNote })
+
+export const MAX_CONSULTATION_NOTE = 10000
 
 export const emptySoap: SoapForm = { subjective: '', objective: '', assessment: '', plan: '' }
 

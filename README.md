@@ -228,6 +228,16 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 - Evaluation mode: `EVAL_CACHE=1` saves every reply as JSON in `EVAL_CACHE_PATH` (default `data/eval_cache`), keyed by the model chain, the prompt and the bound tools. A rerun answers from the cache and makes no network calls. Delete the folder to start fresh.
 - Tests never call Groq or Gemini. The `app` fixture makes `scripted_llm` the whole chain; a test scripts its replies (text, `ScriptedLLM.tool_call(...)` for routing and tool calls, or `Unavailable(429)` to fake a failing provider).
 
+## MCP Appointments server
+
+- Agents touch Appointments only through the FastMCP server in `mediassist.mcp_servers.appointments`, which has six tools: `check_slots`, `book_appointment`, `reschedule_appointment`, `cancel_appointment`, `mark_no_show` and `list_appointments`.
+- The backend builds one server per verified caller: `appointments_server_for(app, Caller.from_user(user))`. Identity and Role are injected this way, so no tool schema has a user or Role argument for the model to fill in.
+- The tools call the same Slot and Appointment services as the screens, so the booking rules and the access table are identical. A Patient who passes another Patient's id is refused (`forbidden`), or told the Appointment does not exist (`appointment_not_found`).
+- Each tool call writes exactly one Activity Log entry, with the tool name as the action. It records who, Role, an argument summary, the result and the time. Calls that are refused, have invalid arguments or name an unknown tool are logged too. Notification Emails are queued as they are from the screens.
+- A refusal is an MCP error result whose text is `{"error": "<rule code>", "message": "<plain English>"}`. The codes are the REST ones (`slot_taken`, `outside_schedule`, …), plus `invalid_arguments`, `unknown_tool` and `internal_error`.
+- Times are clinic wall-clock time (`2026-12-21T09:00`). A time with an offset is converted to clinic time.
+- Tests call the tools through an in-process MCP client (`mcp.shared.memory`): see `backend/tests/test_mcp_appointments.py`.
+
 ## Coming later
 
 The evaluation command (MA-24) gets documented here when that ticket lands.

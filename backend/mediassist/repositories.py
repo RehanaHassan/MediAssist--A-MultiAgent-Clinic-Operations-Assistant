@@ -18,6 +18,7 @@ from mediassist.models import (
     Appointment,
     AppointmentStatus,
     Base,
+    CancelledBy,
     Conversation,
     Doctor,
     EmailOutboxEntry,
@@ -160,6 +161,7 @@ class AppointmentRepository(Repository[Appointment]):
         start: datetime | None = None,
         end: datetime | None = None,
         status: AppointmentStatus | None = None,
+        cancelled_by: CancelledBy | None = None,
     ) -> Sequence[Appointment]:
         """Appointments matching every given filter; slot_start in [start, end), in time order."""
         query = select(Appointment)
@@ -173,6 +175,8 @@ class AppointmentRepository(Repository[Appointment]):
             query = query.where(Appointment.slot_start < end)
         if status is not None:
             query = query.where(Appointment.status == status)
+        if cancelled_by is not None:
+            query = query.where(Appointment.cancelled_by == cancelled_by)
         return self.session.scalars(query.order_by(Appointment.slot_start, Appointment.id)).all()
 
 

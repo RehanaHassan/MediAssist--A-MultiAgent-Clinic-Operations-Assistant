@@ -1,5 +1,5 @@
 """Validation shared by every place that takes Patient contact details: the
-Patient's own profile (MA-05) and, later, the Receptionist's Patient screens (MA-11)."""
+Patient's own profile (MA-05) and the Receptionist's Patient screens (MA-11)."""
 
 import re
 
@@ -8,6 +8,7 @@ MIN_NAME, MAX_NAME = 2, 120
 
 _SEPARATORS = re.compile(r"[\s\-()]")
 _MOBILE = re.compile(r"03\d{9}")
+_CNIC = re.compile(r"\d{13}")
 
 
 def normalize_phone(value: str) -> str:
@@ -39,3 +40,11 @@ def check_age(value: int) -> int:
     if not MIN_AGE <= value <= MAX_AGE:
         raise ValueError(f"Enter an age from {MIN_AGE} to {MAX_AGE}.")
     return value
+
+
+def normalize_cnic(value: str) -> str:
+    """A CNIC as XXXXX-XXXXXXX-X. Accepts the 13 digits with or without dashes or spaces."""
+    digits = _SEPARATORS.sub("", value.strip())
+    if not _CNIC.fullmatch(digits):
+        raise ValueError("Enter the 13-digit CNIC, like 42101-1234567-1.")
+    return f"{digits[:5]}-{digits[5:12]}-{digits[12]}"

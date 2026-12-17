@@ -429,6 +429,8 @@ def _appointment(
     rng: random.Random, clock: ClinicClock, doctor: Doctor, patient: Patient, slot_start: datetime, *, past: bool
 ) -> Appointment:
     booked_at = clock.to_utc(slot_start - timedelta(days=rng.randint(1, 6), hours=rng.randint(0, 8)))
+    # Upcoming ones were booked in the last few days, never "in the future".
+    booked_at = min(booked_at, clock.utc_now() - timedelta(hours=rng.randint(1, 72)))
     appointment = Appointment(doctor=doctor, patient=patient, slot_start=slot_start, created_at=booked_at)
     roll = rng.random()
     if not past:

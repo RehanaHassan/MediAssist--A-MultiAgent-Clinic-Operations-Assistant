@@ -248,6 +248,7 @@ class AppointmentService:
         date_from: date | None = None,
         date_to: date | None = None,
         status: AppointmentStatus | None = None,
+        cancelled_by: CancelledBy | None = None,
     ) -> Sequence[Appointment]:
         """Appointments the caller may see, filtered; dates are clinic dates, inclusive."""
         self._require_read(caller)
@@ -263,6 +264,7 @@ class AppointmentService:
             start=datetime.combine(date_from, datetime.min.time()) if date_from else None,
             end=datetime.combine(date_to + timedelta(days=1), datetime.min.time()) if date_to else None,
             status=status,
+            cancelled_by=cancelled_by,
         )
 
     # Changes ----------------------------------------------------------------

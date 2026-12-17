@@ -28,9 +28,10 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** A signed-in request; the caller reads the response (see `apiFetch`, and the chat stream). */
+export async function apiRequest(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers)
-  headers.set('Accept', 'application/json')
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json')
   if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
@@ -38,9 +39,18 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   const token = await getIdToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
-  const response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers })
+  return fetch(`${API_BASE_URL}${path}`, { ...init, headers })
+}
+
+/** A response body: parsed JSON, or text. */
+export async function readBody(response: Response): Promise<unknown> {
   const isJson = response.headers.get('content-type')?.includes('application/json')
-  const body = isJson ? await response.json() : await response.text()
+  return isJson ? response.json() : response.text()
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await apiRequest(path, init)
+  const body = await readBody(response)
 
   if (!response.ok) throw new ApiError(response.status, body)
   return body as T

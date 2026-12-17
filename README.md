@@ -249,6 +249,26 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 - Each call writes exactly one Activity Log entry with the tool name as the action. The argument summary holds ids only: no search text, names, mobile numbers, approval ids or clinical text.
 - Tests: `backend/tests/test_mcp_patient_records.py`.
 
+## Chat and Conversations
+
+- Every Role has an **Assistant** screen (`/<role>/chat`). It has a conversation list, a **New chat** button, replies that stream in as they are written, and a line that says which agent is working and which tool is running. When every model is unavailable, the reply is the friendly "assistant is busy, please use the screens" message.
+- The chat is a LangGraph graph in the supervisor pattern (`mediassist.chat`):
+  - The coordinator answers itself or hands the turn to a specialist agent on `app.state.chat_agents`. Later tickets add the Appointments and Records agent and the Clinical Information agent.
+  - Each agent is offered only to the Roles it serves, and its tools are built per caller.
+  - Each Conversation is one checkpoint thread, saved by the SQLite checkpointer in the app's own database, so it is still there after signing out and in.
+- The REST routes:
+  - `GET /conversations` lists your own Conversations, newest first.
+  - `POST /conversations` starts one. Its title comes from its first message.
+  - `GET /conversations/{id}` returns one Conversation with its messages.
+  - Someone else's Conversation is 404, the same as one that does not exist.
+- `POST /chat/{conversation_id}` with `{"message": "..."}` streams Server-Sent Events:
+  - `agent_step`, `text_delta`, `tool_call`, `tool_result`;
+  - `citation`, `confirmation_card`;
+  - `final_text`, which replaces the deltas;
+  - `error`: `assistant_busy` with the busy message, or `chat_failed`.
+- Tool arguments and results are not streamed. The citation and confirmation cards are placeholders until MA-22 and MA-20.
+- Tests: `backend/tests/test_chat.py`.
+
 ## Coming later
 
 The evaluation command (MA-24) gets documented here when that ticket lands.

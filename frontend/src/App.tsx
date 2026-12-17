@@ -5,6 +5,7 @@ import { AuthProvider } from '@/auth/AuthProvider'
 import { PublicOnly, RequireRole, RootRedirect } from '@/auth/guards'
 import { roleHome, type Role } from '@/auth/roles'
 import { Layout } from '@/components/Layout'
+import { ChatPage } from '@/pages/ChatPage'
 import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
 import { ActivityLogPage } from '@/pages/admin/ActivityLogPage'
 import { DoctorSchedulePage } from '@/pages/admin/DoctorSchedulePage'
@@ -78,7 +79,12 @@ const router = createBrowserRouter([
       ...roles.map((role) => ({
         path: roleHome[role],
         element: <RequireRole role={role} />,
-        children: [{ index: true, element: homes[role] ?? <RoleHomePage role={role} /> }, ...(roleScreens[role] ?? [])],
+        children: [
+          { index: true, element: homes[role] ?? <RoleHomePage role={role} /> },
+          // The chat (MA-18) is open to every Role; what it can do depends on the Role.
+          { path: 'chat', element: <ChatPage /> },
+          ...(roleScreens[role] ?? []),
+        ],
       })),
       { path: '*', element: <NotFoundPage /> },
     ],

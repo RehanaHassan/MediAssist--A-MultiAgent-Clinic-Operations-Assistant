@@ -303,6 +303,23 @@ Patients, Receptionists and Doctors can manage Appointments from the Assistant s
 - Every tool call, the reads that fill in a card included, has its Activity Log entry.
 - Tests: `backend/tests/test_appointments_agent.py` and `backend/tests/test_dates.py`.
 
+## Reference Documents and the search index (ADR 0004)
+
+Information answers are drawn from, and cite, the **Reference Documents** only. Visit Notes are never indexed.
+
+- **Pipeline** (`mediassist/reference_documents.py`): extract text (PDF, Markdown or text) → clean → chunk (160 words, 40-word overlap) → embed locally on the CPU with `intfloat/multilingual-e5-small` → store in ChromaDB at `CHROMA_PATH` with document id, title, source URL, source date and chunk index. Uploaded files are kept in `REFERENCE_DOCUMENTS_PATH`.
+- **Starter set:** a clinic FAQ, clinic policies, a test-preparation guide and medicine leaflet summaries (paracetamol, ibuprofen, amoxicillin, metformin, omeprazole) in `backend/mediassist/data/reference_documents/`. Load them once, from `backend/` with the venv active (the first run downloads the model, about 470 MB, into the Hugging Face cache):
+
+  ```powershell
+  python -m mediassist.reference_documents
+  ```
+
+  Safe to run again: documents already there (same title) are kept. The FAQ and policies describe the demo Clinic; the leaflets are short summaries that link to their public source.
+- **Admin screen:** `/admin/reference-documents` lists, uploads (title, source URL, optional source date, file up to 5 MB) and removes documents.
+- **REST, Admin only** (everyone else gets 403): `GET /reference-documents` (with each document's chunk count), `POST /reference-documents` (multipart: `file`, `title`, `source_url`, `source_date`), `DELETE /reference-documents/{id}`. Uploading indexes the document; removing it deletes its file and all its chunks. Both are in the Activity Log (`upload_reference_document`, `remove_reference_document`), never with document text.
+- **Retrieval:** `app.state.reference_index.retrieve(query, k)` returns the best passages with their metadata and a similarity score. The model is multilingual, so Roman Urdu questions find English passages.
+- Tests: `backend/tests/test_reference_documents.py` (offline, with a fake embedder). The Roman Urdu check uses the real model and runs only once it is downloaded.
+
 ## Coming later
 
 The evaluation command (MA-24) gets documented here when that ticket lands.

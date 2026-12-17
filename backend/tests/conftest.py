@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from mediassist.config import Settings
+from mediassist.llm import LLMFactory
 from mediassist.main import create_app
 from tests.fakes import FakeAccounts, FakeMailer, FakeTokenVerifier, ScriptedLLM
 
@@ -49,9 +50,16 @@ def accounts() -> FakeAccounts:
 
 
 @pytest.fixture
-def app(settings: Settings, token_verifier: FakeTokenVerifier, mailer: FakeMailer, accounts: FakeAccounts) -> FastAPI:
-    # MA-15 passes the scripted LLM in too.
-    return create_app(settings, token_verifier=token_verifier, mailer=mailer, accounts=accounts)
+def app(
+    settings: Settings,
+    token_verifier: FakeTokenVerifier,
+    mailer: FakeMailer,
+    accounts: FakeAccounts,
+    scripted_llm: ScriptedLLM,
+) -> FastAPI:
+    # The whole LLM chain is the one scripted model: tests script its replies.
+    llm = LLMFactory.from_models(scripted_llm)
+    return create_app(settings, token_verifier=token_verifier, mailer=mailer, accounts=accounts, llm=llm)
 
 
 @pytest.fixture

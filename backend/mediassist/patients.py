@@ -1,5 +1,5 @@
 """The Patient service: finding Patients, registering Walk-in Patients and editing
-contact details (stories 41, 42). REST (mediassist.api.patients) and, later, the MCP
+contact details (stories 41, 42). REST (mediassist.api.patients) and the MCP
 Patient records server (MA-17) both call it, so the access table lives here.
 
 Access table (spec § Access table), Patient contact details column:
@@ -22,7 +22,7 @@ from dataclasses import dataclass, fields
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from mediassist.activity_log import ActivityLog
+from mediassist.activity_log import ActivityLogChanges, ChangeLog
 from mediassist.appointments import Caller
 from mediassist.models import Gender, Patient, Role
 from mediassist.repositories import PatientRepository
@@ -73,9 +73,10 @@ _DIGITS = re.compile(r"\D")
 
 
 class PatientService:
-    def __init__(self, session: Session):
+    def __init__(self, session: Session, *, change_log: ChangeLog | None = None):
         self.session = session
         self.patients = PatientRepository(session)
+        self.change_log = change_log or ActivityLogChanges()
 
     # Reads ------------------------------------------------------------------
 
@@ -119,7 +120,7 @@ class PatientService:
         if duplicate is not None:
             raise PatientExists()
         patient = self.patients.add(Patient(**_values(details), email=None, is_walk_in=True, user=None))
-        ActivityLog(self.session).record(caller.user_id, caller.role, "register_walk_in", {"patient_id": patient.id})
+        self.change_log.change_made(self.session, caller, "register_walk_in", {"patient_id": patient.id})
         self.session.commit()
         return patient
 
@@ -130,9 +131,9 @@ class PatientService:
         changed = [name for name, value in _values(details).items() if getattr(patient, name) != value]
         for name in changed:
             setattr(patient, name, getattr(details, name))
-        ActivityLog(self.session).record(
-            caller.user_id,
-            caller.role,
+        self.change_log.change_made(
+            self.session,
+            caller,
             "update_patient",
             # Field names only, never the values.
             f"patient_id={patient.id}|fields={','.join(changed) or 'none'}",

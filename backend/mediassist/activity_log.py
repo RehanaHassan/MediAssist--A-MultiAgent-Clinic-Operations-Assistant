@@ -14,10 +14,11 @@ clinical content.
 from collections.abc import Mapping
 from datetime import date, datetime, time
 from enum import Enum
+from typing import Protocol
 
 from sqlalchemy.orm import Session
 
-from mediassist.appointments import AppointmentChange, RefusedChange
+from mediassist.appointments import AppointmentChange, Caller, RefusedChange
 from mediassist.models import ActivityLogEntry, Role
 from mediassist.repositories import ActivityLogRepository
 
@@ -100,3 +101,19 @@ class ActivityLogHook:
             refusal.args,
             f"{REFUSED}: {refusal.error.code}",
         )
+
+
+class ChangeLog(Protocol):
+    """Where the Patient and Visit Note services record a change they make.
+
+    The default, `ActivityLogChanges`, writes one Activity Log entry per change. An
+    MCP tool call passes itself instead, so the call's one entry replaces it."""
+
+    def change_made(self, session: Session, caller: Caller, action: str, args: str | Mapping[str, object]) -> None: ...
+
+
+class ActivityLogChanges:
+    """The default ChangeLog: one Activity Log entry per change, in the change's transaction."""
+
+    def change_made(self, session: Session, caller: Caller, action: str, args: str | Mapping[str, object]) -> None:
+        ActivityLog(session).record(caller.user_id, caller.role, action, args)

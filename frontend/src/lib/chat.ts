@@ -3,6 +3,9 @@
  *
  * POST /chat/{id} answers with Server-Sent Events. EventSource can't send a body or the
  * Authorization header, so the stream is read from fetch.
+ *
+ * A write (book, reschedule, cancel, No-show) stops the turn with a `confirmation_card`
+ * (MA-20); POST /chat/{id}/confirm answers it, and the rest of the turn streams back.
  */
 import { ApiError, api, apiRequest, readBody } from '@/lib/api'
 
@@ -10,7 +13,24 @@ export type Conversation = { id: number; title: string; created_at: string }
 
 export type StoredMessage = { role: 'user' | 'assistant'; text: string; agent: string | null }
 
-export type ConversationDetail = Conversation & { messages: StoredMessage[] }
+/** When an Appointment is (or was), as the backend sends it. */
+export type CardTime = { date: string; weekday: string; time: string }
+
+/** A change waiting for Confirm or Cancel. Nothing changes until Confirm. */
+export type ConfirmationCard = Partial<CardTime> & {
+  interrupt_id: string
+  action: string // book, reschedule, cancel, no_show, or another tool's name
+  tool?: string
+  language?: 'english' | 'roman_urdu'
+  doctor?: string
+  specialty?: string
+  patient?: string
+  appointment_id?: number
+  from?: CardTime // a reschedule's current time
+  details?: Record<string, string> // a write without its own card layout
+}
+
+export type ConversationDetail = Conversation & { messages: StoredMessage[]; pending: ConfirmationCard[] }
 
 /** Every event the backend streams; `text_delta` pieces are replaced by `final_text`. */
 export type ChatEvent =
@@ -19,7 +39,7 @@ export type ChatEvent =
   | { event: 'tool_call'; agent: string; tool: string; call_id: string }
   | { event: 'tool_result'; agent: string; tool: string; call_id: string; ok: boolean }
   | { event: 'citation'; [key: string]: unknown }
-  | { event: 'confirmation_card'; interrupt_id: string; [key: string]: unknown }
+  | ({ event: 'confirmation_card' } & ConfirmationCard)
   | { event: 'final_text'; agent: string | null; text: string }
   | { event: 'error'; code: string; message: string }
 
@@ -28,15 +48,36 @@ export const startConversation = () => api.post<Conversation>('/conversations')
 export const getConversation = (id: number) => api.get<ConversationDetail>(`/conversations/${id}`)
 
 /** Send one message and call `onEvent` for each event as it arrives. */
-export async function sendMessage(
+export function sendMessage(
   conversationId: number,
   message: string,
   onEvent: (event: ChatEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const response = await apiRequest(`/chat/${conversationId}`, {
+  return streamEvents(`/chat/${conversationId}`, { message }, onEvent, signal)
+}
+
+/** Answer a Confirmation card: Confirm (`confirmed`) or Cancel. The rest of the turn
+ * streams back like a reply. A card answered already is a 409. */
+export function answerCard(
+  conversationId: number,
+  interruptId: string,
+  confirmed: boolean,
+  onEvent: (event: ChatEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  return streamEvents(`/chat/${conversationId}/confirm`, { interrupt_id: interruptId, confirmed }, onEvent, signal)
+}
+
+async function streamEvents(
+  path: string,
+  body: unknown,
+  onEvent: (event: ChatEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await apiRequest(path, {
     method: 'POST',
-    body: JSON.stringify({ message }),
+    body: JSON.stringify(body),
     headers: { Accept: 'text/event-stream' },
     signal,
   })

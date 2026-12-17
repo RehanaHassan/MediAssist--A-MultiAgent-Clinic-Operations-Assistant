@@ -24,6 +24,8 @@ dependencies = [
     # Chat graph (MA-18): supervisor pattern, Conversations saved by the SQLite checkpointer
     "langgraph>=1.0",
     "langgraph-checkpoint-sqlite>=3.0",
+    # The Appointments and Records agent finds its MCP tools through the adapters (MA-20)
+    "langchain-mcp-adapters>=0.3,<0.4",
 ]
 
 [project.optional-dependencies]

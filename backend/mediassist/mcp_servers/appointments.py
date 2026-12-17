@@ -1,7 +1,7 @@
 """The MCP Appointments server (MA-16): the only way an agent touches Appointments.
 
-Tools: check_slots, book_appointment, reschedule_appointment, cancel_appointment,
-mark_no_show, list_appointments.
+Tools: list_doctors, check_slots, book_appointment, reschedule_appointment,
+cancel_appointment, mark_no_show, list_appointments, get_appointment.
 
 The server is built for one verified `Caller`, so a tool's schema has no identity or
 Role argument for the model to fill in. Every tool goes through the Slot and
@@ -92,6 +92,23 @@ def build_appointments_server(
             session_factory,
             lambda session: work(session, AppointmentService(session, clock(), hooks=[call, *hooks])),
         )
+
+    @server.tool(annotations=_READ)
+    def list_doctors() -> dict[str, Any]:
+        """The clinic's Doctors who take Appointments: id, name and specialty. Use the id
+        in check_slots and book_appointment."""
+
+        def work(session: Session, _service: AppointmentService) -> dict[str, Any]:
+            if caller.role not in (Role.PATIENT, Role.RECEPTIONIST, Role.DOCTOR):
+                raise Forbidden("Admins have no access to Appointments.")
+            return {
+                "doctors": [
+                    {"id": d.id, "name": d.name, "specialty": d.specialty}
+                    for d in DoctorRepository(session).list_active()
+                ]
+            }
+
+        return run("list_doctors", {}, work)
 
     @server.tool(annotations=_READ)
     def check_slots(doctor_id: int, from_date: date | None = None, to_date: date | None = None) -> dict[str, Any]:
@@ -206,6 +223,16 @@ def build_appointments_server(
                     )
                 ]
             },
+        )
+
+    @server.tool(annotations=_READ)
+    def get_appointment(appointment_id: int) -> dict[str, Any]:
+        """One Appointment the user may see. A Patient is told another Patient's
+        Appointment does not exist."""
+        return run(
+            "get_appointment",
+            {"appointment_id": appointment_id},
+            lambda _session, service: appointment_dict(service.get(caller, appointment_id)),
         )
 
     return server

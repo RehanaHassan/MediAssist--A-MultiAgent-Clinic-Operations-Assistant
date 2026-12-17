@@ -134,6 +134,13 @@ def doctor_redirect(language: Language) -> str:
     )
 
 
+def nothing_changed(language: Language) -> str:
+    """The reply when the user clicks Cancel on a Confirmation card (MA-20)."""
+    if language is Language.ROMAN_URDU:
+        return "Theek hai, maine kuch change nahi kiya. Aap ki Appointments pehle jaisi hain."
+    return "OK, I haven't changed anything. Your Appointments are as they were."
+
+
 def too_many_parts(language: Language, count: int) -> str:
     if language is Language.ROMAN_URDU:
         return (

@@ -19,6 +19,7 @@ from mediassist.api import health
 from mediassist.api import patients as patient_routes
 from mediassist.api import profile as profile_routes
 from mediassist.api import scheduling
+from mediassist.api import leave as leave_routes
 from mediassist.api import staff as staff_routes
 from mediassist.appointments import AppointmentHook
 from mediassist.auth import FirebaseTokenVerifier, TokenVerifier
@@ -111,10 +112,12 @@ def create_app(
     app.include_router(appointment_routes.router)
     app.include_router(patient_routes.router)
     app.include_router(staff_routes.router)
+    app.include_router(leave_routes.router)
     app.include_router(activity_log_routes.router)
     appointment_routes.register_error_handler(app)
     patient_routes.register_error_handler(app)
     staff_routes.register_error_handlers(app)
+    leave_routes.register_error_handler(app)
 
     log.info("app_started", extra={"env": settings.app_env, "database": str(settings.database_path)})
     return app

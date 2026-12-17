@@ -186,7 +186,7 @@ class DeactivationOut(BaseModel):
     cancelled: ImpactOut
 
 
-def _impact(appointments: list[Appointment]) -> ImpactOut:
+def impact_out(appointments: list[Appointment]) -> ImpactOut:
     return ImpactOut(
         count=len(appointments),
         appointments=[AffectedSlot(doctor_name=a.doctor.name, slot_start=a.slot_start) for a in appointments],
@@ -220,7 +220,7 @@ def create_staff(body: StaffIn, caller: Caller = Depends(get_caller), service: S
 def staff_deactivation_impact(
     user_id: int, caller: Caller = Depends(get_caller), service: StaffService = Depends(get_service)
 ) -> ImpactOut:
-    return _impact(service.deactivation_impact(caller, user_id))
+    return impact_out(service.deactivation_impact(caller, user_id))
 
 
 @router.post("/staff/{user_id}/deactivate", response_model=DeactivationOut)
@@ -228,7 +228,7 @@ def deactivate_staff(
     user_id: int, caller: Caller = Depends(get_caller), service: StaffService = Depends(get_service)
 ) -> DeactivationOut:
     result = service.deactivate(caller, user_id)
-    return DeactivationOut(staff=StaffOut.of(result.user), cancelled=_impact(result.cancelled))
+    return DeactivationOut(staff=StaffOut.of(result.user), cancelled=impact_out(result.cancelled))
 
 
 # --- Doctors ---------------------------------------------------------------------
@@ -279,7 +279,7 @@ def set_schedule(
 def doctor_deactivation_impact(
     doctor_id: int, caller: Caller = Depends(get_caller), service: StaffService = Depends(get_service)
 ) -> ImpactOut:
-    return _impact(service.doctor_deactivation_impact(caller, doctor_id))
+    return impact_out(service.doctor_deactivation_impact(caller, doctor_id))
 
 
 @router.post("/doctors/{doctor_id}/deactivate", response_model=DeactivationOut)
@@ -287,4 +287,4 @@ def deactivate_doctor(
     doctor_id: int, caller: Caller = Depends(get_caller), service: StaffService = Depends(get_service)
 ) -> DeactivationOut:
     result = service.deactivate_doctor(caller, doctor_id)
-    return DeactivationOut(staff=StaffOut.of(result.user), cancelled=_impact(result.cancelled))
+    return DeactivationOut(staff=StaffOut.of(result.user), cancelled=impact_out(result.cancelled))

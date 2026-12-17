@@ -7,6 +7,8 @@ import { roleHome, type Role } from '@/auth/roles'
 import { Layout } from '@/components/Layout'
 import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
 import { ActivityLogPage } from '@/pages/admin/ActivityLogPage'
+import { BookPage } from '@/pages/patient/BookPage'
+import { MyAppointmentsPage } from '@/pages/patient/MyAppointmentsPage'
 import { ProfilePage } from '@/pages/patient/ProfilePage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 import { RoleHomePage } from '@/pages/RoleHomePage'
@@ -15,9 +17,17 @@ import { SignUpPage } from '@/pages/SignUpPage'
 
 const roles: Role[] = ['Patient', 'Receptionist', 'Doctor', 'Admin']
 
+/** A Role's home screen, where a later ticket has built one (the rest keep the placeholder). */
+const homes: Partial<Record<Role, ReactNode>> = {
+  Patient: <MyAppointmentsPage />,
+}
+
 /** Screens under each Role's home path (relative), added by later tickets. */
 const roleScreens: Partial<Record<Role, { path: string; element: ReactNode }[]>> = {
-  Patient: [{ path: 'profile', element: <ProfilePage /> }],
+  Patient: [
+    { path: 'book', element: <BookPage /> },
+    { path: 'profile', element: <ProfilePage /> },
+  ],
   Admin: [{ path: 'activity-log', element: <ActivityLogPage /> }],
 }
 
@@ -38,7 +48,7 @@ const router = createBrowserRouter([
       ...roles.map((role) => ({
         path: roleHome[role],
         element: <RequireRole role={role} />,
-        children: [{ index: true, element: <RoleHomePage role={role} /> }, ...(roleScreens[role] ?? [])],
+        children: [{ index: true, element: homes[role] ?? <RoleHomePage role={role} /> }, ...(roleScreens[role] ?? [])],
       })),
       { path: '*', element: <NotFoundPage /> },
     ],

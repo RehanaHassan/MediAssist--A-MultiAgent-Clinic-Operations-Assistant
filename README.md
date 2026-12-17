@@ -104,10 +104,17 @@ Without the Firebase settings the app still starts; sign-in shows a configuratio
 - `GET /profile` and `PUT /profile` (Patients only; Staff get 403): name, phone, age and gender of the signed-in Patient. Phones must be Pakistani mobile numbers and are stored as `03XXXXXXXXX` (`mediassist.validation`); age 0 to 120. Validation errors are 422 with a message per field.
 - A Patient whose profile is incomplete is sent to `/patient/profile` ("Complete your profile") before any other screen, and the API refuses their bookings with `profile_incomplete`.
 
+## Patient screens
+
+- `/patient`: My appointments, upcoming and past, with a Status badge; Reschedule and Cancel on Booked upcoming ones.
+- `/patient/book`: Doctor → day (today to today + 14) → free Slot → confirmation dialog → result. `?reschedule=<id>` moves that Appointment instead (same Doctor). Nothing changes until the confirm button is clicked; booking-rule refusals are shown in plain language.
+- Built for phone-sized screens too.
+
 ## Doctors and Slots
 
 - Slots are computed, never stored: `mediassist.slots.compute_slots(session, doctor, DateRange(start, end), now=clock.now())` returns a Doctor's free 15-minute Slots from their Weekly Schedule, minus Leave (their own and clinic-wide), minus Slots holding a Booked Appointment, minus Slots that have started, within today to today + 14 days (clinic time, `CLINIC_TIMEZONE`). Inactive Doctors have none. Screens, the Appointment service and the MCP tools all use it.
 - `GET /doctors` lists the active Doctors with their specialty, for every signed-in Role.
+- `GET /clinic` (every signed-in Role): the Clinic's name, phone and timezone, its current wall-clock time and today's date, and the booking window, so screens judge "upcoming" by the Clinic's clock, not the device's.
 - `GET /slots?doctor_id=&from=&to=` returns one Doctor's free Slots; `from`/`to` are clinic dates (inclusive) and default to the whole 14-day window. Times are clinic wall-clock time, with the clinic's timezone in the response. Patients, Receptionists and Doctors only: the Admin has no access to Appointments (access table), so gets 403.
 
 ## Appointments

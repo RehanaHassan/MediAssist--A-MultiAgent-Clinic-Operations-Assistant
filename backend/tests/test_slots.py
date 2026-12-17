@@ -409,3 +409,38 @@ def test_slots_endpoint_never_returns_past_or_far_future_slots(client, db_sessio
 
     days = {slot["start"][:10] for slot in response.json()["slots"]}
     assert days == {"2026-12-21", "2026-12-28"}
+
+
+# --- GET /clinic --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("role", list(Role))
+def test_clinic_gives_contact_and_clinic_time_to_every_role(client, db_session, token_verifier, clock, role):
+    user = make_user(db_session, role)
+    db_session.commit()
+
+    response = client.get("/clinic", headers=token_verifier.headers(user.firebase_uid))
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "name": "MediAssist Clinic",
+        "phone": "+92 300 0000000",
+        "timezone": "Asia/Karachi",
+        "now": "2026-12-17T08:00:00",
+        "today": "2026-12-17",
+        "booking_window_days": 14,
+    }
+
+
+def test_clinic_today_is_the_clinic_date_after_midnight(client, db_session, token_verifier, clock):
+    user = make_user(db_session, Role.PATIENT)
+    db_session.commit()
+    clock.set(datetime(2026, 12, 20, 19, 30, tzinfo=timezone.utc))  # 00:30 Mon in Karachi
+
+    body = client.get("/clinic", headers=token_verifier.headers(user.firebase_uid)).json()
+
+    assert (body["today"], body["now"]) == ("2026-12-21", "2026-12-21T00:30:00")
+
+
+def test_clinic_needs_a_sign_in(client):
+    assert client.get("/clinic").status_code == 401

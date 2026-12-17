@@ -9,7 +9,8 @@ import { cn } from '@/lib/utils'
 /** Each Role sees only its own screens. Later tickets add entries here. */
 const navItems: Record<Role, { to: string; label: string }[]> = {
   Patient: [
-    { to: roleHome.Patient, label: 'Home' },
+    { to: roleHome.Patient, label: 'My appointments' },
+    { to: `${roleHome.Patient}/book`, label: 'Book' },
     { to: patientProfilePath, label: 'Profile' },
   ],
   Doctor: [{ to: roleHome.Doctor, label: 'Home' }],
@@ -32,7 +33,7 @@ export function Layout() {
             <Stethoscope className="size-5 text-primary" />
             MediAssist
           </NavLink>
-          <nav className="flex flex-1 gap-4 text-sm">
+          <nav className="flex flex-1 gap-4 overflow-x-auto whitespace-nowrap text-sm">
             {me &&
               !needsProfile(me) &&
               navItems[me.role].map((item) => (

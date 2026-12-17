@@ -165,7 +165,7 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 ## Doctors and Slots
 
 - Slots are computed, never stored: `mediassist.slots.compute_slots(session, doctor, DateRange(start, end), now=clock.now())` returns a Doctor's free 15-minute Slots from their Weekly Schedule, minus Leave (their own and clinic-wide), minus Slots holding a Booked Appointment, minus Slots that have started, within today to today + 14 days (clinic time, `CLINIC_TIMEZONE`). Inactive Doctors have none. Screens, the Appointment service and the MCP tools all use it.
-- `GET /doctors` lists the active Doctors with their specialty, for every signed-in Role.
+- `GET /doctors` lists the active Doctors with their specialty and Weekly Schedule, for every signed-in Role; the Admin also gets deactivated Doctors.
 - `GET /clinic` (every signed-in Role): the Clinic's name, phone and timezone, its current wall-clock time and today's date, and the booking window, so screens judge "upcoming" by the Clinic's clock, not the device's.
 - `GET /slots?doctor_id=&from=&to=` returns one Doctor's free Slots; `from`/`to` are clinic dates (inclusive) and default to the whole 14-day window. Times are clinic wall-clock time, with the clinic's timezone in the response. Patients, Receptionists and Doctors only: the Admin has no access to Appointments (access table), so gets 403.
 
@@ -177,6 +177,19 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 - Refusals answer `{"detail": "<code>", "message": "<English>"}`: `slot_taken`, `slot_in_past`, `slot_too_far_ahead`, `outside_schedule`, `doctor_on_leave`, `doctor_inactive`, `same_doctor_same_day`, `same_slot`, `slot_started`, `not_booked`, `slot_not_passed`, plus `forbidden`, `patient_required` and the `*_not_found` codes.
 - Status lifecycle: Booked → Cancelled | Completed | No-show, nothing else. A Patient's cancel is `cancelled_by` Patient; a Receptionist's is Clinic.
 - `create_app(appointment_hooks=[...])`: each hook's `changed()` runs inside every change's transaction and `refused()` after a refusal. The Activity Log and Notification Email hooks are always installed.
+
+## Clinic set-up (Admin)
+
+- Screens: `/admin/doctors` (add, edit, deactivate), `/admin/doctors/<id>/schedule` (the Weekly Schedule editor) and `/admin/staff` (create Receptionists and Doctors, deactivate).
+- `POST /doctors` (name, specialty, email, `initial_password` of 8+ characters, optional `schedule`) creates the Firebase sign-in, then the Doctor. Their Slots are bookable at once. `PUT /doctors/{id}` edits name and specialty.
+- `GET`/`PUT /doctors/{id}/schedule` reads or replaces the Weekly Schedule: blocks of `{weekday (0 = Monday), start, end}` on the 15-minute grid, start before end, no overlaps on one day (back-to-back is fine). Appointments already Booked are kept.
+- `GET`/`POST /staff` lists or creates Receptionist and Doctor accounts. If saving fails after the sign-in was made, the sign-in is deleted again.
+- `GET /staff/{id}/deactivation-impact` and `/doctors/{id}/deactivation-impact` list the upcoming Booked Appointments a deactivation would cancel: Doctor and time only, no Patients. `POST .../deactivate` then:
+  - stops the account (every call answers 403 `inactive`) and disables its Firebase sign-in;
+  - for a Doctor, removes their Slots and cancels those Appointments as Cancelled by the Clinic, which emails the Patients and lists them on the Receptionist's Cancelled by the Clinic screen.
+- `AppointmentService.cancel_for_clinic` is the shared path for Clinic cancellations; Leave (MA-13) uses it too.
+- Every change is in the Activity Log (`create_staff`, `update_doctor`, `set_schedule`, `deactivate_staff`, and one `cancel` per Appointment), never with passwords. The Admin gets 403 on every Patients, Appointments and Visit Notes endpoint.
+- Creating accounts needs `FIREBASE_SERVICE_ACCOUNT_PATH`; without it these calls answer 503 `accounts_unavailable`. Staff now have a name and email on their user record; the backend adds the new columns to an existing database at start-up.
 
 ## Activity Log
 

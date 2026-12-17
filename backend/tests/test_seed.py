@@ -25,7 +25,7 @@ from mediassist.models import (
 from mediassist.seed import DemoPasswords, SetupError
 from mediassist.setup import main, run
 from mediassist.slots import scheduled_slot_starts
-from tests.fakes import FakeAccounts, FixedClock
+from tests.fakes import FixedClock
 
 # Wednesday 16 Dec 2026, 10:20 in Karachi: mid-way through the General Physician's morning.
 NOW_UTC = datetime(2026, 12, 16, 5, 20, tzinfo=timezone.utc)
@@ -45,11 +45,6 @@ def seed_settings(settings: Settings) -> Settings:
 @pytest.fixture
 def clock(seed_settings: Settings) -> FixedClock:
     return FixedClock(seed_settings.clinic_timezone, NOW_UTC)
-
-
-@pytest.fixture
-def accounts() -> FakeAccounts:
-    return FakeAccounts()
 
 
 @pytest.fixture

@@ -1,11 +1,12 @@
 """Doctors, free Slots and the Clinic for the screens: GET /doctors, GET /slots, GET /clinic.
 
-Access (spec § Access table): every signed-in Role may list the active Doctors.
+Access (spec § Access table): every signed-in Role may list the active Doctors; the
+Admin also sees deactivated ones.
 Free Slots come from Appointment data, which the Admin has no access to, so
 /slots is for Patients, Receptionists and Doctors only.
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
@@ -24,10 +25,19 @@ DOCTOR_NOT_FOUND = "doctor_not_found"
 INVALID_DATE_RANGE = "invalid_date_range"
 
 
+class ScheduleBlockOut(BaseModel):
+    weekday: int  # 0 = Monday ... 6 = Sunday
+    start: time
+    end: time
+
+
 class DoctorOut(BaseModel):
     id: int
     name: str
     specialty: str
+    active: bool
+    # The Doctor's Weekly Schedule: when they see Patients (not who is booked).
+    schedule: list[ScheduleBlockOut]
 
 
 class SlotOut(BaseModel):
@@ -75,11 +85,26 @@ def clinic(
 
 @router.get("/doctors", response_model=list[DoctorOut])
 def list_doctors(
-    _user: User = Depends(current_user),
+    user: User = Depends(current_user),
     session: Session = Depends(get_session),
 ) -> list[DoctorOut]:
-    """Active Doctors with their specialty."""
-    return [DoctorOut(id=d.id, name=d.name, specialty=d.specialty) for d in DoctorRepository(session).list_active()]
+    """Active Doctors with their specialty and Weekly Schedule. The Admin gets every
+    Doctor, deactivated ones too (after the active ones)."""
+    repository = DoctorRepository(session)
+    if user.role == Role.ADMIN:
+        doctors = sorted(repository.list(), key=lambda d: (not d.active, d.name))
+    else:
+        doctors = repository.list_active()
+    return [
+        DoctorOut(
+            id=d.id,
+            name=d.name,
+            specialty=d.specialty,
+            active=d.active,
+            schedule=[ScheduleBlockOut(weekday=e.weekday, start=e.start_time, end=e.end_time) for e in d.weekly_schedule],
+        )
+        for d in doctors
+    ]
 
 
 @router.get("/slots", response_model=SlotsOut)

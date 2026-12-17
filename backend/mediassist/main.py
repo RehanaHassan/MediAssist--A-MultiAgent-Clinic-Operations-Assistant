@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from mediassist import __version__
+from mediassist.accounts import AccountService, FirebaseAccounts
 from mediassist.activity_log import ActivityLogHook
 from mediassist.api import activity_log as activity_log_routes
 from mediassist.api import appointments as appointment_routes
@@ -18,6 +19,7 @@ from mediassist.api import health
 from mediassist.api import patients as patient_routes
 from mediassist.api import profile as profile_routes
 from mediassist.api import scheduling
+from mediassist.api import staff as staff_routes
 from mediassist.appointments import AppointmentHook
 from mediassist.auth import FirebaseTokenVerifier, TokenVerifier
 from mediassist.clock import ClinicClock
@@ -34,8 +36,10 @@ def create_app(
     token_verifier: TokenVerifier | None = None,
     appointment_hooks: Sequence[AppointmentHook] = (),
     mailer: Mailer | None = None,
+    accounts: AccountService | None = None,
 ) -> FastAPI:
-    """Build the app. Tests pass fakes for the external services (token verifier, mailer).
+    """Build the app. Tests pass fakes for the external services (token verifier,
+    mailer, Firebase accounts).
 
     Every Appointment change is recorded in the Activity Log and queues its
     Notification Email; extra `appointment_hooks` run after those on every change."""
@@ -60,6 +64,7 @@ def create_app(
     app.state.session_factory = build_session_factory(engine)
     app.state.clock = ClinicClock(settings.clinic_timezone)
     app.state.token_verifier = token_verifier or FirebaseTokenVerifier(settings.firebase_service_account_path)
+    app.state.accounts = accounts or FirebaseAccounts(settings.firebase_service_account_path)
     if mailer is None:
         password = settings.gmail_app_password.get_secret_value() if settings.gmail_app_password else None
         mailer = build_mailer(settings.gmail_address, password, settings.clinic_name)
@@ -105,9 +110,11 @@ def create_app(
     app.include_router(scheduling.router)
     app.include_router(appointment_routes.router)
     app.include_router(patient_routes.router)
+    app.include_router(staff_routes.router)
     app.include_router(activity_log_routes.router)
     appointment_routes.register_error_handler(app)
     patient_routes.register_error_handler(app)
+    staff_routes.register_error_handlers(app)
 
     log.info("app_started", extra={"env": settings.app_env, "database": str(settings.database_path)})
     return app

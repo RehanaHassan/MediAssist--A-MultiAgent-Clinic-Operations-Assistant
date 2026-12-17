@@ -8,46 +8,13 @@ first. Passwords come from `.env` and are never printed.
 import argparse
 import sys
 from collections.abc import Sequence
-from pathlib import Path
 
+from mediassist.accounts import AccountError, AccountService, FirebaseAccounts
 from mediassist.clock import ClinicClock
 from mediassist.config import Settings, get_settings
 from mediassist.db import build_engine, build_session_factory, init_db
 from mediassist.models import Base, Role
-from mediassist.seed import Account, AccountService, DemoPasswords, SeedResult, SetupError, seed
-
-
-class FirebaseAccounts:
-    """Seeded sign-ins in Firebase Authentication, keyed by a fixed UID."""
-
-    def __init__(self, service_account_path: Path | None):
-        if service_account_path is None or not service_account_path.is_file():
-            raise SetupError(
-                "Firebase is not configured: set FIREBASE_SERVICE_ACCOUNT_PATH in .env to the service-account JSON."
-            )
-        import firebase_admin
-        from firebase_admin import credentials
-
-        self._app = firebase_admin.initialize_app(
-            credentials.Certificate(str(service_account_path)), name="mediassist-setup"
-        )
-
-    def ensure(self, account: Account, password: str) -> None:
-        from firebase_admin import auth
-
-        details = {"email": account.email, "password": password, "display_name": account.name, "email_verified": True}
-        try:
-            try:
-                auth.get_user(account.uid, app=self._app)
-            except auth.UserNotFoundError:
-                auth.create_user(uid=account.uid, **details, app=self._app)
-            else:
-                auth.update_user(account.uid, **details, disabled=False, app=self._app)
-        except auth.EmailAlreadyExistsError:
-            raise SetupError(
-                f"{account.email} already belongs to another Firebase account. "
-                "Delete that account in the Firebase console, then run setup again."
-            ) from None
+from mediassist.seed import DemoPasswords, SeedResult, SetupError, seed
 
 
 _ROLE_ORDER = {Role.ADMIN: 0, Role.RECEPTIONIST: 1, Role.DOCTOR: 2, Role.PATIENT: 3}
@@ -67,7 +34,12 @@ def run(
 
     settings = settings or get_settings()
     passwords = DemoPasswords.from_settings(settings)  # checked before anything changes
-    accounts = accounts or FirebaseAccounts(settings.firebase_service_account_path)
+    if accounts is None:
+        accounts = FirebaseAccounts(settings.firebase_service_account_path, app_name="mediassist-setup")
+        if not accounts.configured:
+            raise SetupError(
+                "Firebase is not configured: set FIREBASE_SERVICE_ACCOUNT_PATH in .env to the service-account JSON."
+            )
     clock = clock or ClinicClock(settings.clinic_timezone)
 
     settings.database_path.parent.mkdir(parents=True, exist_ok=True)
@@ -79,6 +51,8 @@ def run(
         init_db(engine)
         with build_session_factory(engine)() as session:
             result = seed(session, accounts, passwords, clock)
+    except AccountError as exc:
+        raise SetupError(exc.message) from None
     finally:
         engine.dispose()
 

@@ -5,7 +5,6 @@ factory Doctor works Mondays 09:00-13:00 (Monday = 21 Dec)."""
 from datetime import datetime, time, timedelta, timezone
 
 import pytest
-from fastapi.routing import APIRoute
 from sqlalchemy import select
 
 from mediassist.models import (
@@ -20,6 +19,7 @@ from mediassist.models import (
 )
 from tests.factories import make_appointment, make_doctor, make_patient, make_user
 from tests.fakes import FixedClock
+from tests.routes import api_routes, is_visit_note_route
 
 NOW_UTC = datetime(2026, 12, 17, 3, 0, tzinfo=timezone.utc)
 MON_9 = datetime(2026, 12, 21, 9, 0)
@@ -261,22 +261,20 @@ def test_lists_appointments_cancelled_by_the_clinic(client, token_verifier, peop
 # --- Story 44: the Receptionist never reaches Visit Notes ---------------------------------
 
 
-def _visit_note_routes(app) -> list[APIRoute]:
-    return [
-        route
-        for route in app.routes
-        if isinstance(route, APIRoute) and ("visit-note" in route.path or route.path.endswith("/history"))
-    ]
+def test_route_listing_sees_every_endpoint(app):
+    """Guards the next test: it must see the app's real routes, not an empty list."""
+    assert ("GET", "/patients/{patient_id}") in api_routes(app)
 
 
 def test_every_visit_note_endpoint_refuses_a_receptionist(app, client, token_verifier, people):
     """Holds for every Visit Note route the app has. MA-14 adds them; this test then covers them."""
     headers = as_(token_verifier, people["receptionist"])
-    for route in _visit_note_routes(app):
-        path = route.path.replace("{appointment_id}", "1").replace("{patient_id}", str(people["patient"].id))
-        for method in route.methods - {"HEAD", "OPTIONS"}:
-            response = client.request(method, path, headers=headers, json={})
-            assert response.status_code == 403, (method, path)
+    for method, path in api_routes(app):
+        if not is_visit_note_route(path):
+            continue
+        url = path.replace("{appointment_id}", "1").replace("{patient_id}", str(people["patient"].id))
+        response = client.request(method, url, headers=headers, json={})
+        assert response.status_code == 403, (method, path)
 
 
 def test_no_receptionist_response_carries_visit_note_text(client, token_verifier, people, db_session):

@@ -10,16 +10,21 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy.orm import Session
 
 from mediassist.appointments import Caller
-from mediassist.auth import current_user
+from mediassist.auth import require_role
 from mediassist.db import get_session
-from mediassist.models import Gender, Patient, User
+from mediassist.models import Gender, Patient, Role, User
 from mediassist.patients import ContactDetails, PatientError, PatientService
 from mediassist.validation import check_age, clean_name, normalize_cnic, normalize_phone
 
 router = APIRouter(prefix="/patients", tags=["patients"])
 
 
-def get_caller(user: User = Depends(current_user)) -> Caller:
+# The access table gives the Admin no access to Patient records, so every endpoint
+# refuses the Admin before the request body is even read (403, never 422).
+_patient_record_roles = require_role(Role.PATIENT, Role.RECEPTIONIST, Role.DOCTOR)
+
+
+def get_caller(user: User = Depends(_patient_record_roles)) -> Caller:
     return Caller.from_user(user)
 
 

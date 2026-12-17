@@ -15,7 +15,7 @@ export type Clinic = {
   booking_window_days: number
 }
 
-export type Doctor = { id: number; name: string; specialty: string }
+export type Doctor = { id: number; name: string; specialty: string; active?: boolean }
 
 export type Slot = { start: string; end: string }
 

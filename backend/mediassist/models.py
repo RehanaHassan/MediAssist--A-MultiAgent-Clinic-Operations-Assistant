@@ -119,6 +119,10 @@ class User(Base):
     firebase_uid: Mapped[str] = mapped_column(String(128), unique=True, index=True)
     role: Mapped[Role] = mapped_column(_enum(Role, "role"))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Staff only (MA-12): shown on the Admin's Staff list. A Patient's name and email
+    # live on their Patient record; a Doctor's name on the Doctor record.
+    name: Mapped[str | None] = mapped_column(String(120))
+    email: Mapped[str | None] = mapped_column(String(254), index=True)
 
     patient: Mapped["Patient | None"] = relationship(back_populates="user")
     doctor: Mapped["Doctor | None"] = relationship(back_populates="user")

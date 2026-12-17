@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     # Storage
     database_path: Path = REPO_ROOT / "data" / "mediassist.db"
     chroma_path: Path = REPO_ROOT / "data" / "chroma"
+    # Uploaded Reference Document files (the index holds their chunks)
+    reference_documents_path: Path = REPO_ROOT / "data" / "reference_documents"
     eval_cache_path: Path = REPO_ROOT / "data" / "eval_cache"
 
     # Clinic
@@ -60,7 +62,11 @@ class Settings(BaseSettings):
     demo_admin_password: SecretStr | None = None
 
     @field_validator(
-        "database_path", "chroma_path", "eval_cache_path", "firebase_service_account_path"
+        "database_path",
+        "chroma_path",
+        "reference_documents_path",
+        "eval_cache_path",
+        "firebase_service_account_path",
     )
     @classmethod
     def _resolve_from_repo_root(cls, value: Path | None) -> Path | None:

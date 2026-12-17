@@ -11,6 +11,7 @@ import { ActivityLogPage } from '@/pages/admin/ActivityLogPage'
 import { DoctorSchedulePage } from '@/pages/admin/DoctorSchedulePage'
 import { DoctorsPage } from '@/pages/admin/DoctorsPage'
 import { LeavePage } from '@/pages/admin/LeavePage'
+import { ReferenceDocumentsPage } from '@/pages/admin/ReferenceDocumentsPage'
 import { StaffPage } from '@/pages/admin/StaffPage'
 import { MyDayPage } from '@/pages/doctor/MyDayPage'
 import { PatientHistoryPage } from '@/pages/doctor/PatientHistoryPage'
@@ -58,6 +59,7 @@ const roleScreens: Partial<Record<Role, { path: string; element: ReactNode }[]>>
     { path: 'doctors/:doctorId/schedule', element: <DoctorSchedulePage /> },
     { path: 'leave', element: <LeavePage /> },
     { path: 'staff', element: <StaffPage /> },
+    { path: 'reference-documents', element: <ReferenceDocumentsPage /> },
     { path: 'activity-log', element: <ActivityLogPage /> },
   ],
 }

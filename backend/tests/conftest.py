@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from mediassist.config import Settings
 from mediassist.llm import LLMFactory
 from mediassist.main import create_app
-from tests.fakes import FakeAccounts, FakeMailer, FakeTokenVerifier, ScriptedLLM
+from tests.fakes import FakeAccounts, FakeEmbedder, FakeMailer, FakeTokenVerifier, ScriptedLLM
 
 
 @pytest.fixture
@@ -23,6 +23,7 @@ def settings(tmp_path: Path) -> Settings:
         log_level="WARNING",
         database_path=tmp_path / "test.db",
         chroma_path=tmp_path / "chroma",
+        reference_documents_path=tmp_path / "reference_documents",
         eval_cache_path=tmp_path / "eval_cache",
         clinic_phone="+92 300 0000000",
         email_worker_enabled=False,  # tests send queued emails with app.state.email_worker.run_once()
@@ -50,16 +51,24 @@ def accounts() -> FakeAccounts:
 
 
 @pytest.fixture
+def embedder() -> FakeEmbedder:
+    return FakeEmbedder()
+
+
+@pytest.fixture
 def app(
     settings: Settings,
     token_verifier: FakeTokenVerifier,
     mailer: FakeMailer,
     accounts: FakeAccounts,
     scripted_llm: ScriptedLLM,
+    embedder: FakeEmbedder,
 ) -> FastAPI:
     # The whole LLM chain is the one scripted model: tests script its replies.
     llm = LLMFactory.from_models(scripted_llm)
-    return create_app(settings, token_verifier=token_verifier, mailer=mailer, accounts=accounts, llm=llm)
+    return create_app(
+        settings, token_verifier=token_verifier, mailer=mailer, accounts=accounts, llm=llm, embedder=embedder
+    )
 
 
 @pytest.fixture

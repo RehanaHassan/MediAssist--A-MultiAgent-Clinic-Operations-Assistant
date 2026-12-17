@@ -21,6 +21,7 @@ from mediassist.api import chat as chat_routes
 from mediassist.api import health
 from mediassist.api import patients as patient_routes
 from mediassist.api import profile as profile_routes
+from mediassist.api import reference_documents as reference_document_routes
 from mediassist.api import scheduling
 from mediassist.api import leave as leave_routes
 from mediassist.api import staff as staff_routes
@@ -34,6 +35,7 @@ from mediassist.db import build_engine, build_session_factory, init_db
 from mediassist.llm import LLMFactory
 from mediassist.logging import configure_logging
 from mediassist.notifications import ClinicContact, EmailWorker, Mailer, NotificationHook, build_mailer
+from mediassist.reference_documents import E5Embedder, Embedder, ReferenceIndex
 from mediassist.visit_notes import VisitNoteApprovals
 
 log = logging.getLogger("mediassist")
@@ -46,9 +48,10 @@ def create_app(
     mailer: Mailer | None = None,
     accounts: AccountService | None = None,
     llm: LLMFactory | None = None,
+    embedder: Embedder | None = None,
 ) -> FastAPI:
     """Build the app. Tests pass fakes for the external services (token verifier,
-    mailer, Firebase accounts, the LLM chain).
+    mailer, Firebase accounts, the LLM chain, the embedding model).
 
     Every Appointment change is recorded in the Activity Log and queues its
     Notification Email; extra `appointment_hooks` run after those on every change."""
@@ -66,6 +69,7 @@ def create_app(
         yield
         email_worker.stop()
         app.state.chat.close()
+        app.state.reference_index.close()
         engine.dispose()
 
     app = FastAPI(title="MediAssist", version=__version__, lifespan=lifespan)
@@ -89,6 +93,8 @@ def create_app(
     app.state.email_worker = email_worker
     app.state.appointment_hooks = [ActivityLogHook(), NotificationHook(email_worker.wake), *appointment_hooks]
     app.state.visit_note_approvals = VisitNoteApprovals()
+    # The search index over Reference Documents only: Visit Notes never go in (ADR 0004)
+    app.state.reference_index = ReferenceIndex(settings.chroma_path, embedder or E5Embedder())
     # Specialist agents the chat coordinator routes to; the Clinical Information agent comes later.
     app.state.chat_agents: list[ChatAgent] = [appointments_agent.AGENT]
     app.state.chat = ChatService(app, settings.database_path)
@@ -130,11 +136,13 @@ def create_app(
     app.include_router(activity_log_routes.router)
     app.include_router(visit_note_routes.router)
     app.include_router(chat_routes.router)
+    app.include_router(reference_document_routes.router)
     appointment_routes.register_error_handler(app)
     patient_routes.register_error_handler(app)
     staff_routes.register_error_handlers(app)
     leave_routes.register_error_handler(app)
     chat_routes.register_error_handler(app)
+    reference_document_routes.register_error_handler(app)
     llm_layer.register_error_handler(app)
 
     log.info(

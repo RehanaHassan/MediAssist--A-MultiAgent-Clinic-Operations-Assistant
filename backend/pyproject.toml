@@ -26,6 +26,10 @@ dependencies = [
     "langgraph-checkpoint-sqlite>=3.0",
     # The Appointments and Records agent finds its MCP tools through the adapters (MA-20)
     "langchain-mcp-adapters>=0.3,<0.4",
+    # Reference Documents and the RAG index (MA-21, ADR 0004): embedded locally on the CPU
+    "chromadb>=1.0",
+    "sentence-transformers>=3.0",
+    "pypdf>=5.0",
 ]
 
 [project.optional-dependencies]
@@ -38,7 +42,7 @@ dev = [
 include = ["mediassist*"]
 
 [tool.setuptools.package-data]
-mediassist = ["data/*.json"]
+mediassist = ["data/*.json", "data/reference_documents/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

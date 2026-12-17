@@ -6,8 +6,11 @@
  *
  * A write (book, reschedule, cancel, No-show) stops the turn with a `confirmation_card`
  * (MA-20); POST /chat/{id}/confirm answers it, and the rest of the turn streams back.
+ * A Visit Note approval card (MA-23) holds an editable SOAP Draft, and Confirm sends the
+ * Doctor's edited text back with it.
  */
 import { ApiError, api, apiRequest, readBody } from '@/lib/api'
+import type { SoapForm } from '@/lib/visitNotes'
 
 export type Conversation = { id: number; title: string; created_at: string }
 
@@ -34,7 +37,7 @@ export type CardTime = { date: string; weekday: string; time: string }
 /** A change waiting for Confirm or Cancel. Nothing changes until Confirm. */
 export type ConfirmationCard = Partial<CardTime> & {
   interrupt_id: string
-  action: string // book, reschedule, cancel, no_show, or another tool's name
+  action: string // book, reschedule, cancel, no_show, visit_note, or another tool's name
   tool?: string
   language?: 'english' | 'roman_urdu'
   doctor?: string
@@ -43,6 +46,7 @@ export type ConfirmationCard = Partial<CardTime> & {
   appointment_id?: number
   from?: CardTime // a reschedule's current time
   details?: Record<string, string> // a write without its own card layout
+  draft?: SoapForm // visit_note: the SOAP Draft for the Doctor to edit and approve
 }
 
 export type ConversationDetail = Conversation & { messages: StoredMessage[]; pending: ConfirmationCard[] }
@@ -73,15 +77,18 @@ export function sendMessage(
 }
 
 /** Answer a Confirmation card: Confirm (`confirmed`) or Cancel. The rest of the turn
- * streams back like a reply. A card answered already is a 409. */
+ * streams back like a reply. A card answered already is a 409. `soap` is the Doctor's
+ * edited text on a Visit Note approval card: what gets saved. */
 export function answerCard(
   conversationId: number,
   interruptId: string,
   confirmed: boolean,
   onEvent: (event: ChatEvent) => void,
   signal?: AbortSignal,
+  soap?: SoapForm,
 ): Promise<void> {
-  return streamEvents(`/chat/${conversationId}/confirm`, { interrupt_id: interruptId, confirmed }, onEvent, signal)
+  const body = { interrupt_id: interruptId, confirmed, ...(soap ? { soap } : {}) }
+  return streamEvents(`/chat/${conversationId}/confirm`, body, onEvent, signal)
 }
 
 async function streamEvents(

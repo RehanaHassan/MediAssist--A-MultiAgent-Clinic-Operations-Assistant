@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { ArrowLeft, History, Loader2 } from 'lucide-react'
+import { ArrowLeft, Check, History, Loader2, Sparkles } from 'lucide-react'
 
 import { roleHome } from '@/auth/roles'
 import { FormError } from '@/components/AuthLayout'
@@ -10,10 +10,22 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { api, errorMessage } from '@/lib/api'
 import { formatLongDate, formatTime, type Appointment } from '@/lib/clinic'
-import { doctorPaths, emptySoap, soapSections, type SavedVisitNote, type SoapForm } from '@/lib/visitNotes'
+import {
+  MAX_CONSULTATION_NOTE,
+  doctorPaths,
+  emptySoap,
+  generateSoapDraft,
+  soapSections,
+  type SavedVisitNote,
+  type SoapForm,
+} from '@/lib/visitNotes'
 
 /** Write and save the Visit Note for one of the Doctor's own Booked Appointments.
- * Saving marks the Appointment Completed; it cannot be saved twice. (MA-23 adds the AI draft.) */
+ *
+ * MA-23: type or paste the Consultation Note, "Generate SOAP Draft" fills the four
+ * sections, the Doctor edits them, and "Approve and save" saves exactly what is in the
+ * fields. The draft itself is never stored. Saving marks the Appointment Completed; it
+ * cannot be saved twice. */
 export function VisitNotePage() {
   const appointmentId = Number(useParams().appointmentId)
   const navigate = useNavigate()
@@ -22,6 +34,10 @@ export function VisitNotePage() {
   const [form, setForm] = useState<SoapForm>(emptySoap)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState('')
+  const [drafting, setDrafting] = useState(false)
+  const [draftError, setDraftError] = useState<string | null>(null)
+  const [drafted, setDrafted] = useState(false)
 
   useEffect(() => {
     let current = true
@@ -33,6 +49,25 @@ export function VisitNotePage() {
       current = false
     }
   }, [appointmentId])
+
+  const generate = async () => {
+    if (!note.trim()) {
+      setDraftError('Type or paste the Consultation Note first.')
+      return
+    }
+    const hasText = Object.values(form).some((part) => part.trim())
+    if (hasText && !window.confirm('Replace what is in the four sections with a new draft?')) return
+    setDrafting(true)
+    setDraftError(null)
+    try {
+      setForm(await generateSoapDraft(appointmentId, note))
+      setDrafted(true)
+    } catch (err) {
+      setDraftError(errorMessage(err) ?? 'Could not generate the draft. Try again, or write the note yourself.')
+    } finally {
+      setDrafting(false)
+    }
+  }
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -92,6 +127,30 @@ export function VisitNotePage() {
             </p>
           ) : (
             <form className="space-y-4" onSubmit={submit} noValidate>
+              <div className="space-y-1.5 rounded-lg border p-3">
+                <Label htmlFor="consultation-note">Consultation Note</Label>
+                <p className="text-xs text-muted-foreground">
+                  Type or paste your notes from the visit. The assistant drafts the four sections from them; nothing is
+                  saved until you approve.
+                </p>
+                <Textarea
+                  id="consultation-note"
+                  rows={5}
+                  maxLength={MAX_CONSULTATION_NOTE}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                />
+                <FormError message={draftError} />
+                <Button type="button" variant="outline" disabled={drafting || busy} onClick={() => void generate()}>
+                  {drafting ? <Loader2 className="animate-spin" /> : <Sparkles />}
+                  Generate SOAP Draft
+                </Button>
+              </div>
+              {drafted && (
+                <p role="status" className="rounded-lg bg-muted px-3 py-2 text-sm">
+                  AI draft: check and edit every section. Only what you approve is saved.
+                </p>
+              )}
               {soapSections.map(({ key, label, hint }) => (
                 <div key={key} className="space-y-1.5">
                   <Label htmlFor={`soap-${key}`}>{label}</Label>
@@ -107,11 +166,12 @@ export function VisitNotePage() {
               ))}
               <FormError message={error} />
               <p className="text-sm text-muted-foreground">
-                Saving approves the note under your name and marks the appointment Completed. It cannot be edited after.
+                Approving saves the note as written above under your name and marks the appointment Completed. It cannot
+                be edited after.
               </p>
-              <Button type="submit" disabled={busy}>
-                {busy && <Loader2 className="animate-spin" />}
-                Save Visit Note
+              <Button type="submit" disabled={busy || drafting}>
+                {busy ? <Loader2 className="animate-spin" /> : <Check />}
+                Approve and save
               </Button>
             </form>
           )}

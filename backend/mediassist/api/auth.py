@@ -26,7 +26,7 @@ class Me(BaseModel):
 
 
 def _me(user: User, token: VerifiedToken) -> Me:
-    me = Me(user_id=user.id, role=user.role, name=token.name or "", email=token.email)
+    me = Me(user_id=user.id, role=user.role, name=user.name or token.name or "", email=user.email or token.email)
     if user.role == Role.PATIENT and user.patient is not None:
         me.patient_id = user.patient.id
         me.name = user.patient.name or me.name

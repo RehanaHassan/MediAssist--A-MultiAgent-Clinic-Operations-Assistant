@@ -7,6 +7,9 @@ import { roleHome, type Role } from '@/auth/roles'
 import { Layout } from '@/components/Layout'
 import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
 import { ActivityLogPage } from '@/pages/admin/ActivityLogPage'
+import { DoctorSchedulePage } from '@/pages/admin/DoctorSchedulePage'
+import { DoctorsPage } from '@/pages/admin/DoctorsPage'
+import { StaffPage } from '@/pages/admin/StaffPage'
 import { BookPage } from '@/pages/patient/BookPage'
 import { MyAppointmentsPage } from '@/pages/patient/MyAppointmentsPage'
 import { ProfilePage } from '@/pages/patient/ProfilePage'
@@ -38,7 +41,12 @@ const roleScreens: Partial<Record<Role, { path: string; element: ReactNode }[]>>
     { path: 'patients', element: <PatientsPage /> },
     { path: 'cancelled', element: <ClinicCancelledPage /> },
   ],
-  Admin: [{ path: 'activity-log', element: <ActivityLogPage /> }],
+  Admin: [
+    { path: 'doctors', element: <DoctorsPage /> },
+    { path: 'doctors/:doctorId/schedule', element: <DoctorSchedulePage /> },
+    { path: 'staff', element: <StaffPage /> },
+    { path: 'activity-log', element: <ActivityLogPage /> },
+  ],
 }
 
 const router = createBrowserRouter([

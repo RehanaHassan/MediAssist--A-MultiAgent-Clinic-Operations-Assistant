@@ -346,6 +346,48 @@ class AppointmentService:
 
         return self._run("complete", caller, {"appointment_id": appointment_id}, run)
 
+    # Clinic cancellations (Doctor deactivated in MA-12, Leave in MA-13) ------
+
+    def clinic_cancellation_impact(
+        self, *, doctor_id: int | None = None, date_from: date | None = None, date_to: date | None = None
+    ) -> Sequence[Appointment]:
+        """The Booked Appointments a Clinic decision would cancel: those whose Slot has
+        not started, for one Doctor (or every Doctor), optionally within clinic dates."""
+        now = self.clock.now()
+        start = max(now, datetime.combine(date_from, datetime.min.time())) if date_from else now
+        end = datetime.combine(date_to + timedelta(days=1), datetime.min.time()) if date_to else None
+        return [
+            a
+            for a in self.appointments.search(
+                doctor_id=doctor_id, start=start, end=end, status=AppointmentStatus.BOOKED
+            )
+            if a.slot_start > now
+        ]
+
+    def cancel_for_clinic(self, caller: Caller, appointments: Sequence[Appointment]) -> "list[Appointment]":
+        """Cancel Booked Appointments for a Clinic reason, as Cancelled by Clinic.
+
+        Admin only: the one place the Admin changes Appointments, and only as part of a
+        set-up action. Runs inside the caller's transaction and does not commit, so the
+        set-up change and every cancellation commit (or roll back) together. Each one
+        goes through the hooks like any cancel: an Activity Log entry and a Cancelled
+        email to the Patient. They then show on the Receptionist's "Cancelled by the
+        Clinic" list. Nothing is rebooked automatically."""
+        if caller.role != Role.ADMIN:
+            raise Forbidden("Only the Admin cancels Appointments for the Clinic.")
+        cancelled = []
+        for appointment in appointments:
+            if appointment.status != AppointmentStatus.BOOKED:
+                continue
+            _transition(appointment, AppointmentStatus.CANCELLED)
+            appointment.cancelled_by = CancelledBy.CLINIC
+            self.session.flush()
+            change = AppointmentChange("cancel", caller, appointment)
+            for hook in self.hooks:
+                hook.changed(self.session, change)
+            cancelled.append(appointment)
+        return cancelled
+
     # Transaction and hooks --------------------------------------------------
 
     def _run(self, action: str, caller: Caller, args: dict, run) -> Appointment:

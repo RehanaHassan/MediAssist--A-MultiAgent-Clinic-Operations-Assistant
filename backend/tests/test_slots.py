@@ -280,7 +280,15 @@ def test_doctors_lists_active_doctors_with_specialty(client, db_session, token_v
     response = client.get("/doctors", headers=token_verifier.headers(patient.user.firebase_uid))
 
     assert response.status_code == 200
-    assert response.json() == [{"id": sara.id, "name": "Dr. Sara Khan", "specialty": "General Physician"}]
+    assert response.json() == [
+        {
+            "id": sara.id,
+            "name": "Dr. Sara Khan",
+            "specialty": "General Physician",
+            "active": True,
+            "schedule": [{"weekday": 0, "start": "09:00:00", "end": "13:00:00"}],
+        }
+    ]
 
 
 @pytest.mark.parametrize("role", list(Role))

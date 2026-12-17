@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from mediassist.config import Settings
 from mediassist.main import create_app
-from tests.fakes import FakeMailer, FakeTokenVerifier, ScriptedLLM
+from tests.fakes import FakeAccounts, FakeMailer, FakeTokenVerifier, ScriptedLLM
 
 
 @pytest.fixture
@@ -44,9 +44,14 @@ def mailer() -> FakeMailer:
 
 
 @pytest.fixture
-def app(settings: Settings, token_verifier: FakeTokenVerifier, mailer: FakeMailer) -> FastAPI:
+def accounts() -> FakeAccounts:
+    return FakeAccounts()
+
+
+@pytest.fixture
+def app(settings: Settings, token_verifier: FakeTokenVerifier, mailer: FakeMailer, accounts: FakeAccounts) -> FastAPI:
     # MA-15 passes the scripted LLM in too.
-    return create_app(settings, token_verifier=token_verifier, mailer=mailer)
+    return create_app(settings, token_verifier=token_verifier, mailer=mailer, accounts=accounts)
 
 
 @pytest.fixture

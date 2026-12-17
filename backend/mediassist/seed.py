@@ -18,12 +18,12 @@ import random
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
-from typing import Protocol
 
 from faker import Faker
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from mediassist.accounts import Account, AccountService
 from mediassist.activity_log import ActivityLog
 from mediassist.clock import ClinicClock
 from mediassist.config import Settings
@@ -97,22 +97,6 @@ class DemoPasswords:
             Role.RECEPTIONIST: self.receptionist,
             Role.ADMIN: self.admin,
         }[role]
-
-
-@dataclass(frozen=True)
-class Account:
-    """A seeded sign-in. Listed after setup and in the README (never with a password)."""
-
-    uid: str
-    email: str
-    role: Role
-    name: str
-
-
-class AccountService(Protocol):
-    def ensure(self, account: Account, password: str) -> None:
-        """Create the sign-in, or bring an existing one's email, name and password up to date."""
-        ...
 
 
 # --- What gets seeded --------------------------------------------------------
@@ -307,8 +291,9 @@ def seed(session: Session, accounts: AccountService, passwords: DemoPasswords, c
         added = 0
         for account in STAFF:
             if users.get_by_firebase_uid(account.uid) is None:
-                users.add(User(firebase_uid=account.uid, role=account.role))
+                users.add(User(firebase_uid=account.uid, role=account.role, name=account.name, email=account.email))
                 added += 1
+        _fill_staff_details(session, [*STAFF, *(doctor_account(d) for d in DOCTORS)])
         added += _add_doctors(session)
         added += _add_patients(session)
 
@@ -326,6 +311,16 @@ def seed(session: Session, accounts: AccountService, passwords: DemoPasswords, c
     return SeedResult(planned, added, appointments_added, history_skipped=has_history)
 
 
+def _fill_staff_details(session: Session, staff: list[Account]) -> None:
+    """Give seeded Staff made before MA-12 their name and email (shown on the Staff list)."""
+    users = UserRepository(session)
+    for account in staff:
+        user = users.get_by_firebase_uid(account.uid)
+        if user is not None:
+            user.name = user.name or account.name
+            user.email = user.email or account.email
+
+
 def _add_doctors(session: Session) -> int:
     users = UserRepository(session)
     added = 0
@@ -336,7 +331,7 @@ def _add_doctors(session: Session) -> int:
         doctor = Doctor(
             name=seed_doctor.name,
             specialty=seed_doctor.specialty,
-            user=User(firebase_uid=account.uid, role=Role.DOCTOR),
+            user=User(firebase_uid=account.uid, role=Role.DOCTOR, name=account.name, email=account.email),
         )
         for weekday, start, end in seed_doctor.schedule:
             doctor.weekly_schedule.append(WeeklyScheduleEntry(weekday=weekday, start_time=time(start), end_time=time(end)))

@@ -1,5 +1,6 @@
 """Validation shared by every place that takes Patient contact details: the
-Patient's own profile (MA-05) and the Receptionist's Patient screens (MA-11)."""
+Patient's own profile (MA-05), the Receptionist's Patient screens (MA-11) and the
+Admin's Staff screens (MA-12)."""
 
 import re
 
@@ -9,6 +10,7 @@ MIN_NAME, MAX_NAME = 2, 120
 _SEPARATORS = re.compile(r"[\s\-()]")
 _MOBILE = re.compile(r"03\d{9}")
 _CNIC = re.compile(r"\d{13}")
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
 def normalize_phone(value: str) -> str:
@@ -48,3 +50,18 @@ def normalize_cnic(value: str) -> str:
     if not _CNIC.fullmatch(digits):
         raise ValueError("Enter the 13-digit CNIC, like 42101-1234567-1.")
     return f"{digits[:5]}-{digits[5:12]}-{digits[12]}"
+
+
+def clean_email(value: str) -> str:
+    """A plausible email, lower-cased. Firebase checks it again when the account is made."""
+    email = value.strip().lower()
+    if len(email) > 254 or not _EMAIL.fullmatch(email):
+        raise ValueError("Enter an email address, like name@example.com.")
+    return email
+
+
+def clean_specialty(value: str) -> str:
+    specialty = " ".join(value.split())
+    if not 2 <= len(specialty) <= 80:
+        raise ValueError("Enter a specialty of 2 to 80 characters.")
+    return specialty

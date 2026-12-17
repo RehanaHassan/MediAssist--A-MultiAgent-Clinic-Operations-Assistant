@@ -11,9 +11,13 @@ import { DoctorSchedulePage } from '@/pages/admin/DoctorSchedulePage'
 import { DoctorsPage } from '@/pages/admin/DoctorsPage'
 import { LeavePage } from '@/pages/admin/LeavePage'
 import { StaffPage } from '@/pages/admin/StaffPage'
+import { MyDayPage } from '@/pages/doctor/MyDayPage'
+import { PatientHistoryPage } from '@/pages/doctor/PatientHistoryPage'
+import { VisitNotePage } from '@/pages/doctor/VisitNotePage'
 import { BookPage } from '@/pages/patient/BookPage'
 import { MyAppointmentsPage } from '@/pages/patient/MyAppointmentsPage'
 import { ProfilePage } from '@/pages/patient/ProfilePage'
+import { VisitPlansPage } from '@/pages/patient/VisitPlansPage'
 import { CalendarPage } from '@/pages/reception/CalendarPage'
 import { ClinicCancelledPage } from '@/pages/reception/ClinicCancelledPage'
 import { PatientsPage } from '@/pages/reception/PatientsPage'
@@ -29,13 +33,19 @@ const roles: Role[] = ['Patient', 'Receptionist', 'Doctor', 'Admin']
 const homes: Partial<Record<Role, ReactNode>> = {
   Patient: <MyAppointmentsPage />,
   Receptionist: <TodayPage />,
+  Doctor: <MyDayPage />,
 }
 
 /** Screens under each Role's home path (relative), added by later tickets. */
 const roleScreens: Partial<Record<Role, { path: string; element: ReactNode }[]>> = {
   Patient: [
     { path: 'book', element: <BookPage /> },
+    { path: 'visit-plans', element: <VisitPlansPage /> },
     { path: 'profile', element: <ProfilePage /> },
+  ],
+  Doctor: [
+    { path: 'patients/:patientId', element: <PatientHistoryPage /> },
+    { path: 'visit-note/:appointmentId', element: <VisitNotePage /> },
   ],
   Receptionist: [
     { path: 'calendar', element: <CalendarPage /> },

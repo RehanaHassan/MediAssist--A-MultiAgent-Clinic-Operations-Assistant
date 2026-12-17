@@ -35,11 +35,6 @@ export function RoleHomePage({ role }: { role: Role }) {
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         <p className="text-muted-foreground">{description}</p>
       </div>
-      {role === 'Patient' && me?.profile_complete === false && (
-        <div className="rounded-lg border border-primary/30 bg-primary/5 p-4 text-sm">
-          Your profile is not complete yet. You'll be asked for your name, phone, age and gender before booking.
-        </div>
-      )}
     </section>
   )
 }

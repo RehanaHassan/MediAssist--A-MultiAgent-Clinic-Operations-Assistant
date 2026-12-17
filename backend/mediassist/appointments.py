@@ -96,6 +96,14 @@ class PatientNotFound(AppointmentError):
     code, status, message = "patient_not_found", 404, "That Patient does not exist."
 
 
+class ProfileIncomplete(AppointmentError):
+    code, status, message = (
+        "profile_incomplete",
+        403,
+        "Please complete your profile (name, phone, age and gender) before booking.",
+    )
+
+
 class PatientRequired(AppointmentError):
     code, status, message = "patient_required", 422, "Say which Patient the Appointment is for."
 
@@ -398,7 +406,7 @@ class AppointmentService:
         self._require_change(caller)
         if caller.role == Role.PATIENT:
             if caller.patient_id is None:
-                raise Forbidden("Complete your profile before booking.")
+                raise ProfileIncomplete()
             if patient_id is not None and patient_id != caller.patient_id:
                 raise Forbidden("Patients can only book for themselves.")
             patient_id = caller.patient_id
@@ -407,6 +415,8 @@ class AppointmentService:
         patient = PatientRepository(self.session).get(patient_id)
         if patient is None:
             raise PatientNotFound()
+        if caller.role == Role.PATIENT and not patient.profile_complete:
+            raise ProfileIncomplete()  # story 5: contact details first
         return patient
 
     def _doctor(self, doctor_id: int) -> Doctor:

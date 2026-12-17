@@ -3,7 +3,7 @@ import { Navigate, Outlet, useLocation } from 'react-router'
 import { Loader2 } from 'lucide-react'
 
 import { useAuth } from '@/auth/AuthProvider'
-import { roleHome, type Role } from '@/auth/roles'
+import { needsProfile, patientProfilePath, roleHome, type Role } from '@/auth/roles'
 
 function FullPageMessage({ children }: { children: ReactNode }) {
   return <div className="flex min-h-svh items-center justify-center p-4 text-sm text-muted-foreground">{children}</div>
@@ -30,6 +30,10 @@ export function RequireRole({ role }: { role: Role }) {
   if (state.status === 'error') return <FullPageMessage>{state.message}</FullPageMessage>
   if (state.status === 'signedOut') return <Navigate to="/sign-in" replace state={{ from: location.pathname }} />
   if (state.me.role !== role) return <Navigate to={roleHome[state.me.role]} replace />
+  // Story 5: a Patient completes their profile before anything else.
+  if (needsProfile(state.me) && location.pathname !== patientProfilePath) {
+    return <Navigate to={patientProfilePath} replace />
+  }
   return <Outlet />
 }
 

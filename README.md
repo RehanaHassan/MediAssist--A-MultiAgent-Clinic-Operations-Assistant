@@ -238,6 +238,17 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 - Times are clinic wall-clock time (`2026-12-21T09:00`). A time with an offset is converted to clinic time.
 - Tests call the tools through an in-process MCP client (`mcp.shared.memory`): see `backend/tests/test_mcp_appointments.py`.
 
+## MCP Patient records server
+
+- Agents reach Patient records and Visit Notes only through the FastMCP server in `mediassist.mcp_servers.patient_records` (ADR 0004). It has five tools: `get_patient`, `search_patients`, `register_walk_in_patient`, `get_visit_history` and `add_visit_note`.
+- It is built per verified caller like the Appointments server: `patient_records_server_for(app, Caller.from_user(user))`. The tools call the Patient and Visit Note services, so the access table matches the screens:
+  - A Patient reads only their own record and the Plans of their own visits. Another Patient's id gives `patient_not_found`, and searching by name is refused (`forbidden`).
+  - Receptionists and Doctors search and read any Patient. Only a Receptionist registers Walk-in Patients.
+  - Doctors get the full history with Visit Notes. Receptionists and Admins are refused Visit Notes (`forbidden`), and the Admin is refused every tool.
+- `add_visit_note` saves only what the Doctor approved. When the Doctor clicks Approve (MA-23), the backend calls `app.state.visit_note_approvals.approve(caller, appointment_id, SoapText(...), now=clock.utc_now())`. The tool then gets only the approval id, never note text from the model. An approval works once, only for that Doctor and Appointment, and expires after 30 minutes. It is kept in memory, so nothing is stored before approval. Without one, the call is refused (`approval_required`). Saving marks the Appointment Completed in the same transaction.
+- Each call writes exactly one Activity Log entry with the tool name as the action. The argument summary holds ids only: no search text, names, mobile numbers, approval ids or clinical text.
+- Tests: `backend/tests/test_mcp_patient_records.py`.
+
 ## Coming later
 
 The evaluation command (MA-24) gets documented here when that ticket lands.

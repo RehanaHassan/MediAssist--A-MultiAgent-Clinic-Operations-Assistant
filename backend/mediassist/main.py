@@ -31,6 +31,7 @@ from mediassist.db import build_engine, build_session_factory, init_db
 from mediassist.llm import LLMFactory
 from mediassist.logging import configure_logging
 from mediassist.notifications import ClinicContact, EmailWorker, Mailer, NotificationHook, build_mailer
+from mediassist.visit_notes import VisitNoteApprovals
 
 log = logging.getLogger("mediassist")
 
@@ -83,6 +84,7 @@ def create_app(
     )
     app.state.email_worker = email_worker
     app.state.appointment_hooks = [ActivityLogHook(), NotificationHook(email_worker.wake), *appointment_hooks]
+    app.state.visit_note_approvals = VisitNoteApprovals()
 
     app.add_middleware(
         CORSMiddleware,

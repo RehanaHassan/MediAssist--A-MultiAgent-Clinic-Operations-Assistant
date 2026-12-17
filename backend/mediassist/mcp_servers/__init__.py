@@ -7,5 +7,12 @@ in a tool's schema and the model cannot choose them.
 
 from mediassist.mcp_servers.appointments import appointments_server_for, build_appointments_server
 from mediassist.mcp_servers.base import ToolRefusal
+from mediassist.mcp_servers.patient_records import build_patient_records_server, patient_records_server_for
 
-__all__ = ["ToolRefusal", "appointments_server_for", "build_appointments_server"]
+__all__ = [
+    "ToolRefusal",
+    "appointments_server_for",
+    "build_appointments_server",
+    "build_patient_records_server",
+    "patient_records_server_for",
+]

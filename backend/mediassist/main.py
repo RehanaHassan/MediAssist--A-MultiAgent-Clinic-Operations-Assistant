@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from mediassist import __version__
+from mediassist import llm as llm_layer
 from mediassist.accounts import AccountService, FirebaseAccounts
 from mediassist.activity_log import ActivityLogHook
 from mediassist.api import activity_log as activity_log_routes
@@ -27,6 +28,7 @@ from mediassist.auth import FirebaseTokenVerifier, TokenVerifier
 from mediassist.clock import ClinicClock
 from mediassist.config import Settings, get_settings
 from mediassist.db import build_engine, build_session_factory, init_db
+from mediassist.llm import LLMFactory
 from mediassist.logging import configure_logging
 from mediassist.notifications import ClinicContact, EmailWorker, Mailer, NotificationHook, build_mailer
 
@@ -39,9 +41,10 @@ def create_app(
     appointment_hooks: Sequence[AppointmentHook] = (),
     mailer: Mailer | None = None,
     accounts: AccountService | None = None,
+    llm: LLMFactory | None = None,
 ) -> FastAPI:
     """Build the app. Tests pass fakes for the external services (token verifier,
-    mailer, Firebase accounts).
+    mailer, Firebase accounts, the LLM chain).
 
     Every Appointment change is recorded in the Activity Log and queues its
     Notification Email; extra `appointment_hooks` run after those on every change."""
@@ -67,6 +70,7 @@ def create_app(
     app.state.clock = ClinicClock(settings.clinic_timezone)
     app.state.token_verifier = token_verifier or FirebaseTokenVerifier(settings.firebase_service_account_path)
     app.state.accounts = accounts or FirebaseAccounts(settings.firebase_service_account_path)
+    app.state.llm = llm or LLMFactory.from_settings(settings)
     if mailer is None:
         password = settings.gmail_app_password.get_secret_value() if settings.gmail_app_password else None
         mailer = build_mailer(settings.gmail_address, password, settings.clinic_name)
@@ -120,6 +124,15 @@ def create_app(
     patient_routes.register_error_handler(app)
     staff_routes.register_error_handlers(app)
     leave_routes.register_error_handler(app)
+    llm_layer.register_error_handler(app)
 
-    log.info("app_started", extra={"env": settings.app_env, "database": str(settings.database_path)})
+    log.info(
+        "app_started",
+        extra={
+            "env": settings.app_env,
+            "database": str(settings.database_path),
+            "llm_chain": app.state.llm.labels,
+            "eval_cache": app.state.llm.eval_cache is not None,
+        },
+    )
     return app

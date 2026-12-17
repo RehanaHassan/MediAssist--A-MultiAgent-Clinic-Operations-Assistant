@@ -15,6 +15,10 @@ dependencies = [
     "firebase-admin>=6.5",  # verifies Firebase ID tokens (ADR 0003)
     "tzdata>=2024.1",  # timezone database for zoneinfo (Windows has none built in)
     "faker>=30",  # Pakistani names for the demo seed (MA-04)
+    # LLM layer (ADR 0001): Groq main, Gemini backup, both on free API keys
+    "langchain-core>=1.0",
+    "langchain-groq>=1.0",
+    "langchain-google-genai>=4.0",
 ]
 
 [project.optional-dependencies]

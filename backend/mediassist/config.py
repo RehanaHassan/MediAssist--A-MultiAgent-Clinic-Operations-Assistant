@@ -32,9 +32,15 @@ class Settings(BaseSettings):
     clinic_phone: str = ""
     clinic_timezone: str = "Asia/Karachi"
 
-    # LLMs (ADR 0001)
+    # LLMs (ADR 0001): Groq main model, Groq backup model, then Gemini Flash
     groq_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
+    groq_main_model: str = "llama-3.3-70b-versatile"
+    groq_backup_model: str = "qwen/qwen3-32b"
+    gemini_model: str = "gemini-2.5-flash"
+    llm_timeout_seconds: float = 30
+    # Evaluation mode: answer repeated LLM calls from the disk cache in eval_cache_path
+    eval_cache: bool = False
 
     # Firebase (ADR 0003)
     firebase_service_account_path: Path | None = None

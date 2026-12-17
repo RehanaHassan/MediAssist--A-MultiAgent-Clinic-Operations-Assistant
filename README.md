@@ -217,6 +217,17 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 - Emails hold only the Doctor, date, time and Clinic contact: never clinical content.
 - Set `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` (a dedicated Gmail account with 2-Step Verification and an App Password). Without them, emails are queued and marked failed. `EMAIL_WORKER_ENABLED=false` turns the worker off.
 
+## LLM fallback and evaluation cache
+
+- Every agent gets its chat model from one factory: `app.state.llm.get_chat_model(Purpose.COORDINATOR)` (`mediassist.llm`). It is a LangChain chat model, so `bind_tools`, `invoke`, `stream` and their async forms all work.
+- Fallback chain (ADR 0001): Groq `llama-3.3-70b-versatile`, then Groq `qwen/qwen3-32b`, then Gemini `gemini-2.5-flash`. The model names are settings (`GROQ_MAIN_MODEL`, `GROQ_BACKUP_MODEL`, `GEMINI_MODEL`).
+  - The next model is tried on a rate-limit, quota, timeout (`LLM_TIMEOUT_SECONDS`), connection or 5xx error, with no retries first. Any other error, such as a bad request or a wrong key, is a bug and is raised.
+  - The user sees only the answer, never the fallback. Each fallback is logged with the model and error type, never the prompt.
+- Keys come only from `.env` (`GROQ_API_KEY`, `GEMINI_API_KEY`, both free). A provider without a key is left out of the chain.
+- When every model fails, or no key is set, the factory raises `AssistantBusy`. The API answers 503 `{"detail": "assistant_busy", "message": "The assistant is busy right now, please use the screens instead. ..."}`. The screens never call an LLM, so they keep working.
+- Evaluation mode: `EVAL_CACHE=1` saves every reply as JSON in `EVAL_CACHE_PATH` (default `data/eval_cache`), keyed by the model chain, the prompt and the bound tools. A rerun answers from the cache and makes no network calls. Delete the folder to start fresh.
+- Tests never call Groq or Gemini. The `app` fixture makes `scripted_llm` the whole chain; a test scripts its replies (text, `ScriptedLLM.tool_call(...)` for routing and tool calls, or `Unavailable(429)` to fake a failing provider).
+
 ## Coming later
 
 The evaluation command (MA-24) gets documented here when that ticket lands.

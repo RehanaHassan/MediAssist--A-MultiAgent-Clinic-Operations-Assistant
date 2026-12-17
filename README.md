@@ -92,12 +92,45 @@ Firebase only proves who someone is; their Role lives in our SQLite database. On
 How it works:
 
 - Every API request carries the Firebase ID token as `Authorization: Bearer <token>`; the backend verifies it with `firebase-admin` and loads the User by Firebase UID. No valid token → 401; deactivated User → 403.
-- Self-sign-up (email/password or a first Google sign-in) calls `POST /auth/register`, which always creates a **Patient**, whatever the request says. Staff accounts are created by an Admin (MA-04 seeds the first one).
+- Self-sign-up (email/password or a first Google sign-in) calls `POST /auth/register`, which always creates a **Patient**, whatever the request says. Staff accounts are created by an Admin; the seed command (below) creates the first ones.
 - `GET /me` returns the caller's Role, identity and, for Patients, whether their profile is complete.
 - Staff change the password an Admin gave them with **Forgot password?** on the sign-in page.
 - Endpoints restrict Roles with `Depends(require_role(Role.DOCTOR, ...))` from `mediassist.auth`.
 
 Without the Firebase settings the app still starts; sign-in shows a configuration message and protected endpoints answer 503.
+
+## Demo Clinic (seed)
+
+One command makes a ready-to-demo Clinic: Firebase accounts through the Admin SDK and the matching data in SQLite. From `backend/` with the venv active, after the Firebase setup above:
+
+```powershell
+python -m mediassist.setup          # safe to run again: adds only what is missing
+python -m mediassist.setup --reset  # wipes the database and seeds it again
+```
+
+- **Needs:** `FIREBASE_SERVICE_ACCOUNT_PATH` and the four `DEMO_*_PASSWORD` values in `.env` (at least 8 characters, all different). Patients share one password and Doctors share another; the Receptionist and the Admin each have their own. Passwords are never printed or committed.
+- **Seeds:**
+  - 4 Doctors with Weekly Schedules, 1 Receptionist and 1 Admin.
+  - 40 Patients with Pakistani names and mobile numbers; the last 5 are Walk-ins (no email, no sign-in).
+  - About 2 weeks of past Appointments (mostly Completed with Visit Notes, some No-show and Cancelled) and upcoming Booked ones inside the 14-day window, all within the booking rules.
+- **Running it again:**
+  - Brings each account's password back in line with `.env`.
+  - Adds only missing people.
+  - Adds history only while the Clinic has no Appointments.
+  - `--reset` keeps the Firebase accounts and reuses them.
+- Seeded people have sample `@example.com` addresses (Q31), so their Notification Emails go nowhere.
+
+Demo accounts (passwords are in your `.env`; the command also prints this list with every Patient's name):
+
+| Role | Email | Name |
+|---|---|---|
+| Admin | admin@example.com | Clinic Admin |
+| Receptionist | reception@example.com | Nadia Hussain |
+| Doctor | dr.sara.khan@example.com | Dr. Sara Khan, General Physician (Mon–Sat 09:00–13:00) |
+| Doctor | dr.bilal.ahmed@example.com | Dr. Bilal Ahmed, Paediatrician (Mon–Fri 16:00–20:00) |
+| Doctor | dr.hina.malik@example.com | Dr. Hina Malik, Gynaecologist (Mon, Wed, Fri 10:00–14:00; Sat 10:00–13:00) |
+| Doctor | dr.usman.tariq@example.com | Dr. Usman Tariq, Diabetologist (Tue, Thu, Sat 17:00–20:00) |
+| Patient | patient01@example.com … patient35@example.com | 35 Patients with complete profiles |
 
 ## Patient profile
 
@@ -142,4 +175,4 @@ Without the Firebase settings the app still starts; sign-in shows a configuratio
 
 ## Coming later
 
-Seed command (MA-04), evaluation command (MA-24) and demo accounts get documented here as those tickets land.
+The evaluation command (MA-24) gets documented here when that ticket lands.

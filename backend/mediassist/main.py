@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from mediassist import __version__
+from mediassist import appointments_agent
 from mediassist import llm as llm_layer
 from mediassist.accounts import AccountService, FirebaseAccounts
 from mediassist.activity_log import ActivityLogHook
@@ -88,8 +89,8 @@ def create_app(
     app.state.email_worker = email_worker
     app.state.appointment_hooks = [ActivityLogHook(), NotificationHook(email_worker.wake), *appointment_hooks]
     app.state.visit_note_approvals = VisitNoteApprovals()
-    # Specialist agents the chat coordinator can hand over to; later tickets add them.
-    app.state.chat_agents: list[ChatAgent] = []
+    # Specialist agents the chat coordinator routes to; the Clinical Information agent comes later.
+    app.state.chat_agents: list[ChatAgent] = [appointments_agent.AGENT]
     app.state.chat = ChatService(app, settings.database_path)
 
     app.add_middleware(

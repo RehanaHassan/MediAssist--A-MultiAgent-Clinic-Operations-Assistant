@@ -5,12 +5,17 @@ assistant can do depends on the Role (mediassist.chat).
 - POST /conversations            start one (titled from its first message)
 - GET  /conversations/{id}       one Conversation with its messages
 - POST /chat/{conversation_id}   send a message; the reply streams as Server-Sent Events
+- POST /chat/{conversation_id}/confirm
+                                 Confirm or Cancel a waiting Confirmation card (MA-20); the
+                                 rest of the turn streams like a reply
 
-Another user's Conversation is 404, like one that does not exist.
+Another user's Conversation is 404, like one that does not exist. Answering a card that
+no longer waits (answered already, say) is 409 nothing_to_confirm.
 Refusals come back as {"detail": "<code>", "message": "<plain English>"}.
 """
 
 from datetime import datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -19,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from mediassist.appointments import Caller
 from mediassist.auth import current_user
-from mediassist.chat import ChatService
+from mediassist.chat import ChatService, NothingToConfirm
 from mediassist.conversations import ConversationError, ConversationService
 from mediassist.db import get_session
 from mediassist.models import Conversation, User
@@ -46,6 +51,10 @@ def register_error_handler(app: FastAPI) -> None:
     async def _conversation_error(_request: Request, error: ConversationError) -> JSONResponse:
         return JSONResponse(status_code=error.status, content={"detail": error.code, "message": error.message})
 
+    @app.exception_handler(NothingToConfirm)
+    async def _nothing_to_confirm(_request: Request, error: NothingToConfirm) -> JSONResponse:
+        return JSONResponse(status_code=error.status, content={"detail": error.code, "message": error.message})
+
 
 class ConversationOut(BaseModel):
     id: int
@@ -65,6 +74,12 @@ class MessageOut(BaseModel):
 
 class ConversationDetailOut(ConversationOut):
     messages: list[MessageOut]
+    pending: list[dict[str, Any]]  # Confirmation cards still waiting for Confirm or Cancel
+
+
+class ConfirmIn(BaseModel):
+    interrupt_id: str = Field(min_length=1, max_length=200)
+    confirmed: bool  # true: Confirm; false: Cancel
 
 
 class ChatIn(BaseModel):
@@ -101,7 +116,11 @@ def get_conversation(
 ) -> ConversationDetailOut:
     conversation = service.get(caller, conversation_id)
     messages = [MessageOut(**message) for message in chat.messages(conversation.id)]
-    return ConversationDetailOut(**ConversationOut.of(conversation).model_dump(), messages=messages)
+    return ConversationDetailOut(
+        **ConversationOut.of(conversation).model_dump(),
+        messages=messages,
+        pending=chat.pending(caller, conversation.id),
+    )
 
 
 @router.post("/chat/{conversation_id}", response_class=StreamingResponse)
@@ -116,6 +135,23 @@ def send_message(
     service.name_from_first_message(conversation, body.message)
     return StreamingResponse(
         chat.stream(caller, conversation.id, body.message),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/chat/{conversation_id}/confirm", response_class=StreamingResponse)
+def confirm(
+    conversation_id: int,
+    body: ConfirmIn,
+    caller: Caller = Depends(get_caller),
+    service: ConversationService = Depends(get_service),
+    chat: ChatService = Depends(get_chat),
+) -> StreamingResponse:
+    """The user's answer to a Confirmation card. Only Confirm lets the write run."""
+    conversation = service.get(caller, conversation_id)  # 404 for someone else's
+    return StreamingResponse(
+        chat.resume(caller, conversation.id, body.interrupt_id, body.confirmed),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

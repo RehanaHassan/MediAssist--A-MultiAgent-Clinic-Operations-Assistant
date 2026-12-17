@@ -11,11 +11,16 @@ in SQLite, streamed to the browser as Server-Sent Events.
 
 The coordinator (MA-19, `mediassist.coordinator`) checks Red Flag keywords first, then
 makes one `route` call: Red Flag or not, the user's language, and up to two parts, each
-for one of the specialist agents registered on `app.state.chat_agents` (later tickets
-add the Appointments and Records agent and the Clinical Information agent), for a
-Doctor (a fixed redirect), or for itself. Each agent is offered only to the Roles it
+for one of the specialist agents registered on `app.state.chat_agents` (the
+Appointments and Records agent, MA-20; the Clinical Information agent comes later),
+for a Doctor (a fixed redirect), or for itself. Each agent is offered only to the Roles it
 serves, and its tools are built per caller, so a tool never takes the caller's identity
 from the model.
+
+A write waits for the user (MA-20): the tool pauses the graph with a LangGraph
+interrupt, the turn ends with a `confirmation_card`, and `ChatService.resume` carries
+on with Confirm or Cancel. Cancel ends the part with a fixed reply and changes
+nothing; a new message while a card waits counts as Cancel.
 
 Each Conversation is one checkpoint thread (`conversation-<id>`); the checkpointer
 writes to the app's own SQLite database, so a Conversation is there again after
@@ -29,7 +34,8 @@ A turn streams these events, in this order of appearance:
     tool_call          {agent, tool, call_id}    a tool starts
     tool_result        {agent, tool, call_id, ok}
     citation           {...}                     a Reference Document passage (MA-22)
-    confirmation_card  {...}                     a write waits for Confirm (MA-20)
+    confirmation_card  {interrupt_id, action, doctor, date, time, language, ...}
+                                                 a write waits for Confirm or Cancel (MA-20)
     final_text         {agent, text}             the whole reply; replaces the deltas
     error              {code, message}           e.g. assistant_busy with BUSY_MESSAGE
 
@@ -62,6 +68,7 @@ from mediassist.appointments import Caller
 from mediassist.clock import ClinicClock
 from mediassist.coordinator import DOCTOR, GENERAL, Language, Route
 from mediassist.llm import AssistantBusy, LLMFactory, Purpose
+from mediassist.mcp_tools import CONFIRMED, Declined
 from mediassist.models import Role
 
 log = logging.getLogger("mediassist.chat")
@@ -80,6 +87,9 @@ EVENT_TYPES = (
     "final_text",
     "error",
 )
+
+SKIPPED = json.dumps({"skipped": True, "message": "Not run: the user cancelled an earlier change."})
+DECLINED = "declined"  # artifact of the ToolMessage of a write the user cancelled
 
 FAILED_MESSAGE = "Something went wrong with the assistant. Please try again, or use the screens."
 EMPTY_REPLY = "Sorry, I couldn't work that out. Could you say it another way?"
@@ -117,6 +127,9 @@ class ChatAgent:
     roles: frozenset[Role]  # who may use it
     purpose: Purpose | str
     tools: Callable[[ChatContext], Sequence[BaseTool]] = _no_tools
+    # Prompt lines built per turn from the caller and the user's latest message
+    # (today's date, what "kal" means), added after `prompt`.
+    briefing: Callable[[ChatContext, str], str] | None = None
 
     @property
     def tools_node(self) -> str:
@@ -225,7 +238,6 @@ class _Turn:
         for agent in self.agents:
             builder.add_node(agent.name, self._agent_node(agent))
             builder.add_node(agent.tools_node, self._tools_node(agent))
-            builder.add_edge(agent.tools_node, agent.name)
         return builder.compile(checkpointer=checkpointer)
 
     def _ask(self, model: Any, messages: list[BaseMessage], agent: str) -> AIMessage:
@@ -331,7 +343,10 @@ class _Turn:
             model = self.llm.get_chat_model(agent.purpose)
             if tools:
                 model = model.bind_tools(tools)
-            reply = self._ask(model, self._view(state, self._part_prompt(state, agent.prompt)), agent.name)
+            prompt = agent.prompt
+            if agent.briefing is not None:
+                prompt += "\n" + agent.briefing(self.context, _latest_request(state))
+            reply = self._ask(model, self._view(state, self._part_prompt(state, prompt)), agent.name)
             if reply.tool_calls:
                 return Command(update={"messages": [reply]}, goto=agent.tools_node)
             return self._answered(state, reply)
@@ -339,21 +354,45 @@ class _Turn:
         node.__name__ = agent.name
         return node
 
-    def _tools_node(self, agent: ChatAgent) -> Callable[[ChatState], dict[str, Any]]:
+    def _tools_node(self, agent: ChatAgent) -> Callable[[ChatState], Command]:
         tools = self.tools[agent.name]
 
-        def node(state: ChatState) -> dict[str, Any]:
-            results = []
+        def node(state: ChatState) -> Command:
+            results: list[ToolMessage] = []
+            declined = False
             for call in state["messages"][-1].tool_calls:
                 name, call_id = call["name"], call["id"]
+                if declined:  # the user cancelled an earlier write of this step: run nothing more
+                    results.append(ToolMessage(SKIPPED, tool_call_id=call_id, name=name, status="error"))
+                    continue
                 emit("tool_call", agent=agent.name, tool=name, call_id=call_id)
                 result = _run_tool(tools.get(name), call)
                 emit("tool_result", agent=agent.name, tool=name, call_id=call_id, ok=result.status != "error")
                 results.append(result)
-            return {"messages": results}
+                declined = result.artifact == DECLINED
+            if not declined:
+                return Command(update={"messages": results}, goto=agent.name)
+            # Cancel: a fixed reply, no model call, nothing changed.
+            reply = AIMessage(decide.nothing_changed(Language(state.get("language", Language.ENGLISH))), name=agent.name)
+            done = self._answered({**state, "messages": [*state["messages"], *results]}, reply)
+            update = dict(done.update)
+            update["messages"] = [*results, *update.get("messages", [])]
+            return Command(update=update, goto=done.goto)
 
         node.__name__ = agent.tools_node
         return node
+
+
+def _latest_request(state: ChatState) -> str:
+    """The user's request this agent handles: its part of a Compound Request, or the
+    latest message."""
+    parts = state.get("route") or []
+    if len(parts) > 1:
+        return parts[state["part"]][1]
+    for message in reversed(state["messages"]):
+        if isinstance(message, HumanMessage):
+            return text_of(message.content)
+    return ""
 
 
 def _routing(route: Route, turn_start: int) -> dict[str, Any]:
@@ -380,6 +419,8 @@ def _run_tool(tool: BaseTool | None, call: dict[str, Any]) -> ToolMessage:
         result = tool.invoke({**call, "type": "tool_call"})
     except GraphBubbleUp:  # an interrupt (Confirmation card) must reach LangGraph
         raise
+    except Declined as error:  # Cancel on the card: the write never ran
+        return ToolMessage(str(error), tool_call_id=call_id, name=name, status="error", artifact=DECLINED)
     except ToolException as error:  # a refusal the model should read and explain
         return ToolMessage(str(error), tool_call_id=call_id, name=name, status="error")
     except Exception:
@@ -436,10 +477,7 @@ class ChatService:
                 shown.append({"role": "assistant", "text": text_of(message.content), "agent": message.name})
         return shown
 
-    def stream(self, caller: Caller, conversation_id: int, message: str) -> Iterator[str]:
-        """One turn as SSE frames. The caller must already own the Conversation."""
-        started = time.perf_counter()
-        outcome = "answered"
+    def _graph(self, caller: Caller):
         turn = _Turn(
             llm=self.app.state.llm,
             context=ChatContext(caller, self.app),
@@ -447,21 +485,66 @@ class ChatService:
             clinic_name=self.app.state.settings.clinic_name,
             clock=self.app.state.clock,
         )
-        graph = turn.compile(self.checkpointer)
-        config = {"configurable": {"thread_id": thread_id(conversation_id)}, "recursion_limit": RECURSION_LIMIT}
+        return turn.compile(self.checkpointer)
+
+    @staticmethod
+    def _config(conversation_id: int) -> dict[str, Any]:
+        return {"configurable": {"thread_id": thread_id(conversation_id)}, "recursion_limit": RECURSION_LIMIT}
+
+    @staticmethod
+    def _cards(graph: Any, config: dict[str, Any]) -> list[dict[str, Any]]:
+        snapshot = graph.get_state(config)
+        language = snapshot.values.get("language", Language.ENGLISH.value)
+        return [_card(pending.id, pending.value, language) for pending in snapshot.interrupts]
+
+    def pending(self, caller: Caller, conversation_id: int) -> list[dict[str, Any]]:
+        """The Confirmation cards waiting for this Conversation's owner, if any."""
+        if self.checkpointer.get_tuple({"configurable": {"thread_id": thread_id(conversation_id)}}) is None:
+            return []
+        return self._cards(self._graph(caller), self._config(conversation_id))
+
+    def stream(self, caller: Caller, conversation_id: int, message: str) -> Iterator[str]:
+        """One turn as SSE frames. The caller must already own the Conversation."""
+        return self._run(caller, conversation_id, lambda: {"messages": [HumanMessage(message)]}, cancel_waiting=True)
+
+    def resume(self, caller: Caller, conversation_id: int, interrupt_id: str, confirmed: bool) -> Iterator[str]:
+        """Confirm or Cancel a waiting card; the rest of the turn as SSE frames. Raises
+        NothingToConfirm if no card with that id waits (already answered, say)."""
+        graph = self._graph(caller)
+        config = self._config(conversation_id)
+        if interrupt_id not in {card["interrupt_id"] for card in self._cards(graph, config)}:
+            raise NothingToConfirm()
+        log.info("chat_confirmation", extra={"conversation_id": conversation_id, "confirmed": confirmed})
+        return self._run(
+            caller, conversation_id, lambda: Command(resume={interrupt_id: {CONFIRMED: confirmed}}), graph=graph
+        )
+
+    def _run(
+        self,
+        caller: Caller,
+        conversation_id: int,
+        graph_input: Callable[[], Any],
+        *,
+        cancel_waiting: bool = False,
+        graph: Any = None,
+    ) -> Iterator[str]:
+        started = time.perf_counter()
+        outcome = "answered"
         try:
-            for mode, chunk in graph.stream(
-                {"messages": [HumanMessage(message)]}, config, stream_mode=["custom", "updates"]
-            ):
+            graph = graph or self._graph(caller)
+            config = self._config(conversation_id)
+            if cancel_waiting:
+                self._cancel_waiting(graph, config)
+            for mode, chunk in graph.stream(graph_input(), config, stream_mode=["custom", "updates"]):
                 if mode == "custom":
                     event = dict(chunk)
                     yield sse(event.pop("event"), event)
                 elif "__interrupt__" in chunk:
                     outcome = "waiting"
-                    for pending in chunk["__interrupt__"]:
-                        value = pending.value if isinstance(pending.value, dict) else {"value": pending.value}
-                        yield sse("confirmation_card", {"interrupt_id": pending.id, **value})
-            if outcome == "answered":
+            if outcome == "waiting":
+                for card in self._cards(graph, config):
+                    yield sse("confirmation_card", card)
+            else:
                 last = graph.get_state(config).values["messages"][-1]
                 yield sse("final_text", {"agent": last.name, "text": text_of(last.content)})
         except AssistantBusy as busy:
@@ -481,3 +564,26 @@ class ChatService:
                     "duration_ms": round((time.perf_counter() - started) * 1000, 1),
                 },
             )
+
+    @staticmethod
+    def _cancel_waiting(graph: Any, config: dict[str, Any]) -> None:
+        """A new message while cards wait: Cancel them first, so nothing they would
+        change happens and every tool call has its result."""
+        for _ in range(10):  # each Cancel may reach another write of the same turn
+            waiting = graph.get_state(config).interrupts
+            if not waiting:
+                return
+            resume = {pending.id: {CONFIRMED: False} for pending in waiting}
+            for _event in graph.stream(Command(resume=resume), config, stream_mode="updates"):
+                pass
+
+
+class NothingToConfirm(Exception):
+    code = "nothing_to_confirm"
+    status = 409
+    message = "This confirmation is no longer waiting. It may have been answered already."
+
+
+def _card(interrupt_id: str, value: Any, language: str) -> dict[str, Any]:
+    card = value if isinstance(value, dict) else {"value": value}
+    return {"interrupt_id": interrupt_id, **card, "language": language}

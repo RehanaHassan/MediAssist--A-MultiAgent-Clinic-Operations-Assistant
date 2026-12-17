@@ -7,20 +7,37 @@ import {
   type AppendMessage,
   type ThreadMessageLike,
 } from '@assistant-ui/react'
-import { AlertTriangle, BookOpen, Bot, CheckCircle2, Loader2, MessageSquarePlus, SendHorizontal, Wrench } from 'lucide-react'
+import {
+  AlertTriangle,
+  BookOpen,
+  Bot,
+  CalendarCheck,
+  Check,
+  Loader2,
+  MessageSquarePlus,
+  SendHorizontal,
+  Wrench,
+  X,
+} from 'lucide-react'
 
 import { FormError } from '@/components/AuthLayout'
 import { Button } from '@/components/ui/button'
 import { errorMessage } from '@/lib/api'
 import {
+  answerCard,
   getConversation,
   listConversations,
   sendMessage,
   startConversation,
+  type CardTime,
   type ChatEvent,
+  type ConfirmationCard as Card,
   type Conversation,
 } from '@/lib/chat'
 import { cn } from '@/lib/utils'
+
+/** A Confirmation card on screen, with what the user did with it. */
+type CardItem = Card & { answer?: 'answering' | 'confirmed' | 'cancelled' }
 
 /** One message on screen. Assistant messages also carry what happened while answering. */
 type ChatItem = {
@@ -29,9 +46,11 @@ type ChatItem = {
   text: string
   agentLabel?: string
   citations: Record<string, unknown>[]
-  cards: Record<string, unknown>[]
+  cards: CardItem[]
   error?: { code: string; message: string }
 }
+
+type Update = (change: (item: ChatItem) => ChatItem) => void
 
 /** What the assistant is doing right now, for the live indicator. */
 type Activity = { agent: string; tool?: string }
@@ -76,16 +95,19 @@ export function ChatPage() {
     setError(null)
     try {
       const detail = await getConversation(id)
-      setItems(
-        detail.messages.map((m, index) => ({
-          id: `${id}-${index}`,
-          role: m.role,
-          text: m.text,
-          agentLabel: m.agent ? (AGENT_LABELS[m.agent] ?? m.agent) : undefined,
-          citations: [],
-          cards: [],
-        })),
-      )
+      const shown: ChatItem[] = detail.messages.map((m, index) => ({
+        id: `${id}-${index}`,
+        role: m.role,
+        text: m.text,
+        agentLabel: m.agent ? (AGENT_LABELS[m.agent] ?? m.agent) : undefined,
+        citations: [],
+        cards: [],
+      }))
+      if (detail.pending.length > 0) {
+        // A change still waiting for Confirm or Cancel from an earlier visit.
+        shown.push({ id: `${id}-pending`, role: 'assistant', text: '', citations: [], cards: detail.pending })
+      }
+      setItems(shown)
     } catch {
       setError('Could not open this conversation. Refresh the page to try again.')
     }
@@ -125,22 +147,34 @@ export function ChatPage() {
       }
     }
 
+    // The backend cancels a card that is still waiting when a new message arrives.
+    setItems((list) => list.map((item) => ({ ...item, cards: item.cards.map(closeWaiting) })))
+    await runTurn(text, (onEvent, signal) => sendMessage(conversationId, text, onEvent, signal))
+  }
+
+  /** Stream one turn into a new assistant reply (after the user's message, if any). */
+  const runTurn = async (
+    userText: string | null,
+    start: (onEvent: (event: ChatEvent) => void, signal: AbortSignal) => Promise<void>,
+  ): Promise<boolean> => {
     const replyId = newId()
     setItems((list) => [
       ...list,
-      { id: newId(), role: 'user', text, citations: [], cards: [] },
+      ...(userText === null ? [] : [{ id: newId(), role: 'user' as const, text: userText, citations: [], cards: [] }]),
       { id: replyId, role: 'assistant', text: '', citations: [], cards: [] },
     ])
-    const update = (change: (item: ChatItem) => ChatItem) =>
+    const update: Update = (change) =>
       setItems((list) => list.map((item) => (item.id === replyId ? change(item) : item)))
 
     const controller = new AbortController()
     abort.current = controller
     setRunning(true)
     setActivity({ agent: 'Assistant' })
+    let ok = true
     try {
-      await sendMessage(conversationId, text, (event) => handle(event, update), controller.signal)
+      await start((event) => handle(event, update), controller.signal)
     } catch (failure) {
+      ok = false
       if (!controller.signal.aborted) {
         update((item) => ({
           ...item,
@@ -154,9 +188,28 @@ export function ChatPage() {
       }
       void refreshList().catch(() => undefined) // the first message names the Conversation
     }
+    return ok
   }
 
-  const handle = (event: ChatEvent, update: (change: (item: ChatItem) => ChatItem) => void) => {
+  /** Confirm or Cancel a card; the rest of the turn streams in as a new reply. */
+  const onAnswer = async (card: CardItem, confirmed: boolean) => {
+    if (activeId === null || running) return
+    const conversationId = activeId
+    const mark = (answer: CardItem['answer']) =>
+      setItems((list) =>
+        list.map((item) => ({
+          ...item,
+          cards: item.cards.map((c) => (c.interrupt_id === card.interrupt_id ? { ...c, answer } : c)),
+        })),
+      )
+    mark('answering')
+    const ok = await runTurn(null, (onEvent, signal) =>
+      answerCard(conversationId, card.interrupt_id, confirmed, onEvent, signal),
+    )
+    mark(ok ? (confirmed ? 'confirmed' : 'cancelled') : undefined)
+  }
+
+  const handle = (event: ChatEvent, update: Update) => {
     switch (event.event) {
       case 'agent_step':
         AGENT_LABELS[event.agent] = event.label
@@ -244,7 +297,14 @@ export function ChatPage() {
             <ThreadPrimitive.Messages>
               {({ message }) => {
                 const item = byId.get(message.id)
-                return item ? <Bubble item={item} running={running && item === items[items.length - 1]} /> : null
+                return item ? (
+                  <Bubble
+                    item={item}
+                    running={running && item === items[items.length - 1]}
+                    busy={running}
+                    onAnswer={onAnswer}
+                  />
+                ) : null
               }}
             </ThreadPrimitive.Messages>
           </ThreadPrimitive.Viewport>
@@ -293,7 +353,21 @@ function ActivityLine({ activity }: { activity: Activity }) {
   )
 }
 
-function Bubble({ item, running }: { item: ChatItem; running: boolean }) {
+function closeWaiting(card: CardItem): CardItem {
+  return card.answer ? card : { ...card, answer: 'cancelled' }
+}
+
+function Bubble({
+  item,
+  running,
+  busy,
+  onAnswer,
+}: {
+  item: ChatItem
+  running: boolean
+  busy: boolean
+  onAnswer: (card: CardItem, confirmed: boolean) => void
+}) {
   if (item.role === 'user') {
     return (
       <div className="flex justify-end">
@@ -314,8 +388,8 @@ function Bubble({ item, running }: { item: ChatItem; running: boolean }) {
       {item.citations.map((citation, index) => (
         <CitationCard key={index} citation={citation} />
       ))}
-      {item.cards.map((card, index) => (
-        <ConfirmationCard key={index} card={card} />
+      {item.cards.map((card) => (
+        <ConfirmationCard key={card.interrupt_id} card={card} busy={busy} onAnswer={onAnswer} />
       ))}
       {item.error && (
         <p
@@ -344,31 +418,77 @@ function CitationCard({ citation }: { citation: Record<string, unknown> }) {
   )
 }
 
-/** Placeholder: Confirm and Cancel start working with the Appointments agent (MA-20). */
-function ConfirmationCard({ card }: { card: Record<string, unknown> }) {
-  const rows = Object.entries(card).filter(([key, value]) => key !== 'interrupt_id' && typeof value !== 'object')
+const CARD_TITLES: Record<string, { english: string; roman_urdu: string }> = {
+  book: { english: 'Book this appointment?', roman_urdu: 'Yeh appointment book karein?' },
+  reschedule: { english: 'Move this appointment?', roman_urdu: 'Appointment ka waqt badlein?' },
+  cancel: { english: 'Cancel this appointment?', roman_urdu: 'Yeh appointment cancel karein?' },
+  no_show: { english: 'Mark this appointment as No-show?', roman_urdu: 'Isay No-show mark karein?' },
+}
+const OTHER_TITLE = { english: 'Make this change?', roman_urdu: 'Yeh change karein?' }
+
+function formatWhen(when: Partial<CardTime>): string {
+  if (!when.date) return ''
+  const [year, month, day] = when.date.split('-').map(Number)
+  const date = new Date(year, month - 1, day).toLocaleDateString('en-GB', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
+  return when.time ? `${date}, ${when.time}` : date
+}
+
+/** MA-20: a change waiting for the user. Nothing changes until Confirm; Cancel leaves
+ * everything as it was. */
+function ConfirmationCard({
+  card,
+  busy,
+  onAnswer,
+}: {
+  card: CardItem
+  busy: boolean
+  onAnswer: (card: CardItem, confirmed: boolean) => void
+}) {
+  const language = card.language === 'roman_urdu' ? 'roman_urdu' : 'english'
+  const title = (CARD_TITLES[card.action] ?? OTHER_TITLE)[language]
+  const rows: [string, string][] = []
+  if (card.doctor) rows.push(['Doctor', card.specialty ? `${card.doctor} (${card.specialty})` : card.doctor])
+  if (card.patient) rows.push(['Patient', card.patient])
+  if (card.from) rows.push(['From', formatWhen(card.from)])
+  if (card.date) rows.push([card.from ? 'To' : 'When', formatWhen(card)])
+  for (const [key, value] of Object.entries(card.details ?? {})) rows.push([key.replace(/_/g, ' '), String(value)])
+  const waiting = card.answer === undefined
+
   return (
-    <div className="space-y-2 rounded-lg border px-3 py-2 text-sm">
+    <section
+      aria-label="Confirmation"
+      className={cn('space-y-3 rounded-lg border px-3 py-3 text-sm', waiting && 'border-primary/60 bg-primary/5')}
+    >
       <p className="flex items-center gap-1.5 font-medium">
-        <CheckCircle2 className="size-4" /> Please confirm
+        <CalendarCheck className="size-4 text-primary" /> {title}
       </p>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-xs">
-        {rows.map(([key, value]) => (
-          <div key={key} className="contents">
-            <dt className="capitalize text-muted-foreground">{key.replace(/_/g, ' ')}</dt>
-            <dd>{String(value)}</dd>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+        {rows.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="capitalize text-muted-foreground">{label}</dt>
+            <dd>{value}</dd>
           </div>
         ))}
       </dl>
-      <div className="flex gap-2">
-        <Button size="sm" disabled>
-          Confirm
-        </Button>
-        <Button size="sm" variant="outline" disabled>
-          Cancel
-        </Button>
-      </div>
-      <p className="text-xs text-muted-foreground">Confirming from the chat is coming soon; please use the screens.</p>
-    </div>
+      {waiting || card.answer === 'answering' ? (
+        <div className="flex gap-2">
+          <Button size="sm" disabled={busy} onClick={() => onAnswer(card, true)}>
+            {card.answer === 'answering' ? <Loader2 className="animate-spin" /> : <Check />} Confirm
+          </Button>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => onAnswer(card, false)}>
+            <X /> Cancel
+          </Button>
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {card.answer === 'confirmed' ? 'Confirmed.' : 'Cancelled: nothing was changed.'}
+        </p>
+      )}
+    </section>
   )
 }

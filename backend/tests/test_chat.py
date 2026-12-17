@@ -30,6 +30,13 @@ CHAT_ROUTES = {
 }
 
 
+@pytest.fixture(autouse=True)
+def fake_agents_only(app):
+    """These tests bring their own fake agents; the real Appointments and Records agent
+    is tested in test_appointments_agent.py."""
+    app.state.chat_agents.clear()
+
+
 @pytest.fixture
 def people(db_session):
     p = {

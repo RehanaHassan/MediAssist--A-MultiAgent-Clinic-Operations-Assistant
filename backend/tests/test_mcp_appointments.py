@@ -27,12 +27,14 @@ MON_9 = "2026-12-21T09:00"
 MON_930 = "2026-12-21T09:30"
 
 TOOLS = {
+    "list_doctors",
     "check_slots",
     "book_appointment",
     "reschedule_appointment",
     "cancel_appointment",
     "mark_no_show",
     "list_appointments",
+    "get_appointment",
 }
 
 
@@ -104,7 +106,7 @@ def appointments(session) -> list[Appointment]:
 # --- Schema ------------------------------------------------------------------
 
 
-def test_server_has_the_six_tools_and_no_identity_arguments(app, people):
+def test_server_has_its_tools_and_no_identity_arguments(app, people):
     tools = list_tools(app, people["patient"])
 
     assert {tool.name for tool in tools} == TOOLS
@@ -116,7 +118,7 @@ def test_server_has_the_six_tools_and_no_identity_arguments(app, people):
 
 def test_read_tools_are_marked_read_only(app, people):
     hints = {tool.name: tool.annotations.readOnlyHint for tool in list_tools(app, people["patient"])}
-    assert hints["check_slots"] and hints["list_appointments"]
+    assert hints["check_slots"] and hints["list_appointments"] and hints["list_doctors"] and hints["get_appointment"]
     assert not hints["book_appointment"] and not hints["cancel_appointment"]
 
 
@@ -158,6 +160,32 @@ def test_patient_lists_only_their_own_appointments(app, db_session, people, cloc
 
     assert [a["id"] for a in own.data["appointments"]] == [mine.id]
     assert other.code == "forbidden"
+
+
+def test_patient_gets_only_their_own_appointment(app, db_session, people, clock):
+    mine = make_appointment(db_session, people["patient"], people["doctor"], datetime(2026, 12, 21, 9, 0))
+    theirs = make_appointment(db_session, people["other_patient"], people["doctor"], datetime(2026, 12, 21, 9, 15))
+    db_session.commit()
+
+    own = call(app, people["patient"], "get_appointment", appointment_id=mine.id)
+    other = call(app, people["patient"], "get_appointment", appointment_id=theirs.id)
+    by_staff = call(app, people["receptionist"], "get_appointment", appointment_id=theirs.id)
+
+    assert (own.data["id"], own.data["doctor_name"], own.data["slot_start"]) == (mine.id, "Dr. Sara Khan", MON_9)
+    assert other.code == "appointment_not_found"  # "not found", so it does not reveal that it exists
+    assert by_staff.data["patient_name"] == "Ayesha Malik"
+
+
+def test_list_doctors_gives_active_doctors_for_check_slots(app, db_session, people, clock):
+    inactive = make_doctor(db_session, name="Dr. Omar Farooq", specialty="Paediatrics")
+    inactive.active = False
+    db_session.commit()
+
+    for who in ("patient", "receptionist", "doctor"):
+        result = call(app, people[who], "list_doctors")
+        assert result.data == {
+            "doctors": [{"id": people["doctor"].id, "name": "Dr. Sara Khan", "specialty": "General Physician"}]
+        }
 
 
 # --- Access table ------------------------------------------------------------
@@ -218,8 +246,10 @@ def test_doctor_reads_but_cannot_book(app, db_session, people, clock):
 @pytest.mark.parametrize(
     ("tool", "arguments"),
     [
+        ("list_doctors", {}),
         ("check_slots", {}),
         ("list_appointments", {}),
+        ("get_appointment", {"appointment_id": 0}),
         ("book_appointment", {"slot_start": MON_9, "patient_id": 0}),
         ("reschedule_appointment", {"appointment_id": 0, "new_slot_start": MON_930}),
         ("cancel_appointment", {"appointment_id": 0}),

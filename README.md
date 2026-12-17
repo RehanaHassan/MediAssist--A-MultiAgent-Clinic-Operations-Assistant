@@ -230,7 +230,7 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 
 ## MCP Appointments server
 
-- Agents touch Appointments only through the FastMCP server in `mediassist.mcp_servers.appointments`, which has six tools: `check_slots`, `book_appointment`, `reschedule_appointment`, `cancel_appointment`, `mark_no_show` and `list_appointments`.
+- Agents touch Appointments only through the FastMCP server in `mediassist.mcp_servers.appointments`, which has eight tools: `list_doctors`, `check_slots`, `book_appointment`, `reschedule_appointment`, `cancel_appointment`, `mark_no_show`, `list_appointments` and `get_appointment`.
 - The backend builds one server per verified caller: `appointments_server_for(app, Caller.from_user(user))`. Identity and Role are injected this way, so no tool schema has a user or Role argument for the model to fill in.
 - The tools call the same Slot and Appointment services as the screens, so the booking rules and the access table are identical. A Patient who passes another Patient's id is refused (`forbidden`), or told the Appointment does not exist (`appointment_not_found`).
 - Each tool call writes exactly one Activity Log entry, with the tool name as the action. It records who, Role, an argument summary, the result and the time. Calls that are refused, have invalid arguments or name an unknown tool are logged too. Notification Emails are queued as they are from the screens.
@@ -253,20 +253,20 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 
 - Every Role has an **Assistant** screen (`/<role>/chat`). It has a conversation list, a **New chat** button, replies that stream in as they are written, and a line that says which agent is working and which tool is running. When every model is unavailable, the reply is the friendly "assistant is busy, please use the screens" message.
 - The chat is a LangGraph graph in the supervisor pattern (`mediassist.chat`):
-  - The coordinator answers itself or routes the message to a specialist agent on `app.state.chat_agents`. Later tickets add the Appointments and Records agent and the Clinical Information agent.
+  - The coordinator answers itself or routes the message to a specialist agent on `app.state.chat_agents`: the Appointments and Records agent (below). The Clinical Information agent comes later.
   - Each agent is offered only to the Roles it serves, and its tools are built per caller.
   - Each Conversation is one checkpoint thread, saved by the SQLite checkpointer in the app's own database, so it is still there after signing out and in.
 - The REST routes:
   - `GET /conversations` lists your own Conversations, newest first.
   - `POST /conversations` starts one. Its title comes from its first message.
-  - `GET /conversations/{id}` returns one Conversation with its messages.
+  - `GET /conversations/{id}` returns one Conversation with its messages, and `pending`: Confirmation cards still waiting for an answer.
   - Someone else's Conversation is 404, the same as one that does not exist.
 - `POST /chat/{conversation_id}` with `{"message": "..."}` streams Server-Sent Events:
   - `agent_step`, `text_delta`, `tool_call`, `tool_result`;
   - `citation`, `confirmation_card`;
   - `final_text`, which replaces the deltas;
   - `error`: `assistant_busy` with the busy message, or `chat_failed`.
-- Tool arguments and results are not streamed. The citation and confirmation cards are placeholders until MA-22 and MA-20.
+- Tool arguments and results are not streamed. The citation card is a placeholder until MA-22.
 - Tests: `backend/tests/test_chat.py`.
 
 ## Coordinator: Red Flags, language and routing
@@ -286,6 +286,22 @@ The coordinator (`mediassist.coordinator`) handles every chat message in this or
 Each routing decision is an `agent_step` event from the coordinator with two extra fields. `decision` is `red_flag`, `route` or `decline`. `route` lists the agents. A Red Flag also has `via`, which is `keywords` or `llm`.
 
 Tests: `backend/tests/test_coordinator.py`.
+
+## Appointments and Records agent
+
+Patients, Receptionists and Doctors can manage Appointments from the Assistant screen, in English or Roman Urdu (`mediassist.appointments_agent`).
+
+- **What it does:** book, reschedule and cancel Appointments; say when a Doctor is free ("Dr. Sara kab free hain?"); list Appointments. Receptionists also mark No-shows and book for any Patient. Doctors ask about a Patient's visits ("Ali Raza ki last visit kya thi?").
+- **Step by step:** if the Doctor, day or time is missing, the agent asks for it, across as many messages as it takes.
+- **Dates in clinic time:** "aaj", "kal", "parson", "next Monday", "is Friday" and times like "subah 10 baje", "saadhe 10" or "5pm" are worked out in code (`mediassist.dates`) and given to the model with the next two weeks' calendar. "kal" is read as tomorrow.
+- **Only MCP tools:** the agent's tools are discovered from the MCP Appointments and Patient records servers with `langchain-mcp-adapters` (`mediassist.mcp_tools`). It has no database access. The servers are built for the signed-in caller, so a Patient asking about another Patient's Appointment is refused by the tool, whatever the model asks for. A tool added to a server reaches the agent with no change to the agent. `add_visit_note` is left out: it belongs to the SOAP Draft flow (MA-23).
+- **Confirmation cards:** every write (any tool the MCP server does not mark read-only) pauses the graph with a LangGraph interrupt. The chat ends the turn with a `confirmation_card` event: action, Doctor, date, time and, for staff, the Patient. Nothing changes until the user clicks **Confirm**.
+  - `POST /chat/{conversation_id}/confirm` with `{"interrupt_id": "...", "confirmed": true}` runs the write. The rest of the turn streams back like a reply.
+  - `"confirmed": false` (**Cancel**) changes nothing and replies "nothing was changed", with no model call.
+  - Sending a new message while a card waits counts as Cancel. A card that no longer waits gives 409 `nothing_to_confirm`.
+- **Booking rules** (Slot taken, in the past, more than 14 days ahead, a second Appointment with the same Doctor that day) come back from the tool as `{error, message}`, and the agent explains them in the user's language.
+- Every tool call, the reads that fill in a card included, has its Activity Log entry.
+- Tests: `backend/tests/test_appointments_agent.py` and `backend/tests/test_dates.py`.
 
 ## Coming later
 

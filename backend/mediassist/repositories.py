@@ -192,7 +192,7 @@ class ConversationRepository(Repository[Conversation]):
 
     def for_owner(self, owner_id: int) -> Sequence[Conversation]:
         return self.session.scalars(
-            select(Conversation).where(Conversation.owner_id == owner_id).order_by(Conversation.created_at.desc())
+            select(Conversation).where(Conversation.owner_id == owner_id).order_by(Conversation.created_at.desc(), Conversation.id.desc())
         ).all()
 
 

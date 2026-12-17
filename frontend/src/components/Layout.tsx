@@ -45,7 +45,7 @@ export function Layout() {
           <nav className="flex flex-1 gap-4 overflow-x-auto whitespace-nowrap text-sm">
             {me &&
               !needsProfile(me) &&
-              navItems[me.role].map((item) => (
+              [...navItems[me.role], { to: `${roleHome[me.role]}/chat`, label: 'Assistant' }].map((item) => (
                 <NavLink
                   key={item.to}
                   to={item.to}

@@ -16,6 +16,7 @@ from mediassist.activity_log import ActivityLogHook
 from mediassist.api import activity_log as activity_log_routes
 from mediassist.api import appointments as appointment_routes
 from mediassist.api import auth as auth_routes
+from mediassist.api import chat as chat_routes
 from mediassist.api import health
 from mediassist.api import patients as patient_routes
 from mediassist.api import profile as profile_routes
@@ -25,6 +26,7 @@ from mediassist.api import staff as staff_routes
 from mediassist.api import visit_notes as visit_note_routes
 from mediassist.appointments import AppointmentHook
 from mediassist.auth import FirebaseTokenVerifier, TokenVerifier
+from mediassist.chat import ChatAgent, ChatService
 from mediassist.clock import ClinicClock
 from mediassist.config import Settings, get_settings
 from mediassist.db import build_engine, build_session_factory, init_db
@@ -62,6 +64,7 @@ def create_app(
             email_worker.start()
         yield
         email_worker.stop()
+        app.state.chat.close()
         engine.dispose()
 
     app = FastAPI(title="MediAssist", version=__version__, lifespan=lifespan)
@@ -85,6 +88,9 @@ def create_app(
     app.state.email_worker = email_worker
     app.state.appointment_hooks = [ActivityLogHook(), NotificationHook(email_worker.wake), *appointment_hooks]
     app.state.visit_note_approvals = VisitNoteApprovals()
+    # Specialist agents the chat coordinator can hand over to; later tickets add them.
+    app.state.chat_agents: list[ChatAgent] = []
+    app.state.chat = ChatService(app, settings.database_path)
 
     app.add_middleware(
         CORSMiddleware,
@@ -122,10 +128,12 @@ def create_app(
     app.include_router(leave_routes.router)
     app.include_router(activity_log_routes.router)
     app.include_router(visit_note_routes.router)
+    app.include_router(chat_routes.router)
     appointment_routes.register_error_handler(app)
     patient_routes.register_error_handler(app)
     staff_routes.register_error_handlers(app)
     leave_routes.register_error_handler(app)
+    chat_routes.register_error_handler(app)
     llm_layer.register_error_handler(app)
 
     log.info(

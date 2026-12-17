@@ -35,6 +35,9 @@ dev = [
 [tool.setuptools.packages.find]
 include = ["mediassist*"]
 
+[tool.setuptools.package-data]
+mediassist = ["data/*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"

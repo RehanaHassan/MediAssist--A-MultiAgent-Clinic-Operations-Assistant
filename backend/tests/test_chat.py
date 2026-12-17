@@ -1,6 +1,7 @@
 """MA-18: the chat backbone. Conversations and their ownership, the SSE event sequence
-with the scripted fake LLM, hand-over to a specialist agent and its tools, and the busy
-fallback as an `error` event."""
+with the scripted fake LLM, routing to a specialist agent and its tools, and the busy
+fallback as an `error` event. The coordinator's own decisions (MA-19) are in
+test_coordinator.py."""
 
 import json
 
@@ -66,6 +67,13 @@ def events(response) -> list[tuple[str, dict]]:
 
 def send(client, headers, conversation_id, message) -> list[tuple[str, dict]]:
     return events(client.post(f"/chat/{conversation_id}", headers=headers, json={"message": message}))
+
+
+def routed(*parts: tuple[str, str], language: str = "english", red_flag: bool = False):
+    """The coordinator's scripted route call (MA-19)."""
+    return ScriptedLLM.tool_call(
+        "route", red_flag=red_flag, language=language, parts=[{"agent": a, "request": r} for a, r in parts]
+    )
 
 
 def lookup_agent(calls: list, *, roles=frozenset(Role)) -> ChatAgent:
@@ -225,7 +233,7 @@ def test_hand_over_to_an_agent_and_its_tools(app, client, as_, people, scripted_
     headers = as_("patient")
     conversation_id = start(client, headers)
     scripted_llm.script(
-        ScriptedLLM.tool_call("transfer_to_appointments"),
+        routed(("appointments", "Is Dr. Sara free?")),
         ScriptedLLM.tool_call("check_slots", doctor_id=1),
         ScriptedLLM.tool_call("refuse"),
         "Dr. Sara Khan is free at 09:00.",
@@ -234,6 +242,7 @@ def test_hand_over_to_an_agent_and_its_tools(app, client, as_, people, scripted_
     names = [(event, data.get("agent"), data.get("tool")) for event, data in sequence]
     assert names == [
         ("agent_step", "coordinator", None),
+        ("agent_step", "coordinator", None),  # the routing decision
         ("agent_step", "appointments", None),
         ("tool_call", "appointments", "check_slots"),
         ("citation", None, None),
@@ -246,12 +255,14 @@ def test_hand_over_to_an_agent_and_its_tools(app, client, as_, people, scripted_
         ("final_text", "appointments", None),
     ]
     assert [data["ok"] for event, data in sequence if event == "tool_result"] == [True, False]
-    assert sequence[3][1] == {"document": "Clinic hours", "passage": "Open 9 to 5"}
+    assert sequence[1][1] == {"agent": "coordinator", "label": "Coordinator", "decision": "route", "route": ["appointments"]}
+    assert sequence[4][1] == {"document": "Clinic hours", "passage": "Open 9 to 5"}
     assert sequence[-1][1]["text"] == "Dr. Sara Khan is free at 09:00."
     assert calls == [(people["patient"].id, 1)]  # the tool ran once, for the signed-in caller
-    # The coordinator was offered the hand-over; the agent got its own prompt and tools.
+    # The coordinator was offered the agent; the agent got its own prompt and tools.
+    assert "- appointments: Appointments and Records" in scripted_llm.calls[0][0].content
     assert {t["function"]["name"] for t in scripted_llm.tools} == {"check_slots", "refuse"}
-    assert scripted_llm.calls[1][0] == SystemMessage("You book appointments.")
+    assert scripted_llm.calls[1][0] == SystemMessage("You book appointments.\nReply in English.")
     # Tool arguments and results never go to the browser.
     assert all("doctor_id" not in data and '"slots"' not in json.dumps(data) for _, data in sequence)
     # Only the user's message and the final reply are shown later.
@@ -266,19 +277,17 @@ def test_agents_are_offered_only_to_their_roles(app, client, as_, scripted_llm):
     for who, offered in (("patient", True), ("admin", False)):
         headers = as_(who)
         conversation_id = start(client, headers)
-        scripted_llm.tools = []
         scripted_llm.script("Okay.")
         send(client, headers, conversation_id, "Hi")
-        assert bool(scripted_llm.tools) is offered
-        assert ("transfer_to_appointments" in scripted_llm.calls[-1][0].content) is offered
+        assert ("- appointments:" in scripted_llm.calls[-1][0].content) is offered
 
 
-def test_a_hand_over_to_an_unoffered_agent_is_ignored(client, as_, scripted_llm):
+def test_a_route_to_an_unoffered_agent_goes_to_the_coordinator(client, as_, scripted_llm):
     headers = as_("admin")
     conversation_id = start(client, headers)
-    scripted_llm.script(ScriptedLLM.tool_call("transfer_to_appointments"))
+    scripted_llm.script(routed(("appointments", "Book for me")), "Please use the screens.")
     final = send(client, headers, conversation_id, "Book for me")[-1]
-    assert final[0] == "final_text" and final[1]["agent"] == "coordinator"
+    assert final == ("final_text", {"agent": "coordinator", "text": "Please use the screens."})
 
 
 def test_an_interrupt_becomes_a_confirmation_card(app, client, as_, scripted_llm):
@@ -295,7 +304,7 @@ def test_an_interrupt_becomes_a_confirmation_card(app, client, as_, scripted_llm
     )
     headers = as_("patient")
     conversation_id = start(client, headers)
-    scripted_llm.script(ScriptedLLM.tool_call("transfer_to_appointments"), ScriptedLLM.tool_call("book", slot="09:00"))
+    scripted_llm.script(routed(("appointments", "Book 9")), ScriptedLLM.tool_call("book", slot="09:00"))
     sequence = send(client, headers, conversation_id, "Book 9")
     event, card = sequence[-1]
     assert event == "confirmation_card"
@@ -347,8 +356,8 @@ def test_a_failing_tool_is_reported_and_the_turn_goes_on(app, client, as_, scrip
     app.state.chat_agents.append(ChatAgent("records", "Records", "Records.", "You read records.", frozenset(Role), Purpose.APPOINTMENTS, tools))
     headers = as_("doctor")
     conversation_id = start(client, headers)
-    scripted_llm.script(ScriptedLLM.tool_call("transfer_to_records"), ScriptedLLM.tool_call("broken"), "That didn't work.")
+    scripted_llm.script(routed(("records", "History?")), ScriptedLLM.tool_call("broken"), "That didn't work.")
     sequence = send(client, headers, conversation_id, "History?")
-    assert ("tool_result", {"agent": "records", "tool": "broken", "call_id": sequence[2][1]["call_id"], "ok": False}) in sequence
+    assert ("tool_result", {"agent": "records", "tool": "broken", "call_id": sequence[3][1]["call_id"], "ok": False}) in sequence
     assert "exploded" not in json.dumps(scripted_llm.calls[-1][-1].content)
     assert sequence[-1] == ("final_text", {"agent": "records", "text": "That didn't work."})

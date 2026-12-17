@@ -1,13 +1,19 @@
 """The chat backbone (stories 33-36): a LangGraph graph in the supervisor pattern, saved
 in SQLite, streamed to the browser as Server-Sent Events.
 
-    coordinator ──transfer_to_<agent>──▶ <agent> ◀──▶ <agent>_tools
-         │                                  │
-         └──────── reply ──▶ END ◀── reply ─┘
+    coordinator ──route──▶ next_part ──▶ <agent> ◀──▶ <agent>_tools
+         │                  ▲  │  │         │
+         │                  │  │  └──▶ general (the coordinator answers a part itself)
+         │                  └──┼──── part answered ◀┘
+         │                     ▼
+         └─ Red Flag, ──▶ END ◀── merge (one reply in the user's language)
+            decline or plain reply
 
-The coordinator answers itself or hands the turn to one of the specialist agents
-registered on `app.state.chat_agents` (later tickets add the Appointments and Records
-agent and the Clinical Information agent). Each agent is offered only to the Roles it
+The coordinator (MA-19, `mediassist.coordinator`) checks Red Flag keywords first, then
+makes one `route` call: Red Flag or not, the user's language, and up to two parts, each
+for one of the specialist agents registered on `app.state.chat_agents` (later tickets
+add the Appointments and Records agent and the Clinical Information agent), for a
+Doctor (a fixed redirect), or for itself. Each agent is offered only to the Roles it
 serves, and its tools are built per caller, so a tool never takes the caller's identity
 from the model.
 
@@ -17,7 +23,8 @@ signing out and in.
 
 A turn streams these events, in this order of appearance:
 
-    agent_step         {agent, label}            an agent starts working
+    agent_step         {agent, label}            an agent starts working; a routing
+                       {..., decision, route}    decision adds what was decided
     text_delta         {agent, text}             a piece of reply text, as it is written
     tool_call          {agent, tool, call_id}    a tool starts
     tool_result        {agent, tool, call_id, ok}
@@ -43,15 +50,17 @@ from pathlib import Path
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
-from langchain_core.tools import BaseTool, StructuredTool, ToolException
+from langchain_core.tools import BaseTool, ToolException
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.config import get_stream_writer
 from langgraph.errors import GraphBubbleUp
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.types import Command
 
+from mediassist import coordinator as decide
 from mediassist.appointments import Caller
 from mediassist.clock import ClinicClock
+from mediassist.coordinator import DOCTOR, GENERAL, Language, Route
 from mediassist.llm import AssistantBusy, LLMFactory, Purpose
 from mediassist.models import Role
 
@@ -59,7 +68,7 @@ log = logging.getLogger("mediassist.chat")
 
 COORDINATOR = "coordinator"
 COORDINATOR_LABEL = "Coordinator"
-RECURSION_LIMIT = 25  # graph steps per turn; each tool round is two
+RECURSION_LIMIT = 40  # graph steps per turn; each tool round is two
 
 EVENT_TYPES = (
     "agent_step",
@@ -103,7 +112,7 @@ class ChatAgent:
 
     name: str  # graph node name, e.g. "appointments"
     label: str  # shown in the chat while it works, e.g. "Appointments and Records"
-    description: str  # tells the coordinator when to hand over
+    description: str  # tells the coordinator which requests to route to it
     prompt: str  # the agent's system prompt
     roles: frozenset[Role]  # who may use it
     purpose: Purpose | str
@@ -112,10 +121,6 @@ class ChatAgent:
     @property
     def tools_node(self) -> str:
         return f"{self.name}_tools"
-
-    @property
-    def transfer_tool(self) -> str:
-        return f"transfer_to_{self.name}"
 
 
 def emit(event: str, **data: Any) -> None:
@@ -146,21 +151,50 @@ def text_of(content: Any) -> str:
     return ""
 
 
-def coordinator_prompt(caller: Caller, clinic_name: str, today: str, agents: Sequence[ChatAgent]) -> str:
-    handover = (
-        "Hand the turn to a specialist with its transfer tool when it fits:\n"
-        + "\n".join(f"- {agent.transfer_tool}: {agent.description}" for agent in agents)
-        if agents
-        else "You have no tools yet: you can't look up or change appointments or records."
-    )
+DOCTOR_DESCRIPTION = "diagnosis, what a symptom or illness means, or whether the user should take a medicine"
+GENERAL_DESCRIPTION = "greetings, thanks, questions about the assistant, and anything no other agent covers (you answer it)"
+
+
+def coordinator_prompt(caller: Caller, clinic_name: str, today: str) -> str:
     return (
         f"You are MediAssist, the assistant of {clinic_name}. Today is {today} (clinic time).\n"
         f"You are talking to a {caller.role.value}.\n"
         "Reply in the language the user writes in (English or Roman Urdu), briefly and kindly.\n"
         "Never diagnose or give personal dosing advice; suggest seeing a Doctor instead.\n"
-        f"{handover}\n"
+        "You can't look up or change appointments or records yourself.\n"
         f"For anything you can't do, point the user to their screens: {ROLE_SCREENS[caller.role]}."
     )
+
+
+def route_choices(agents: Sequence[ChatAgent]) -> list[tuple[str, str]]:
+    """The agents the route call may name: the caller's specialists, a Doctor, the coordinator."""
+    return [
+        *((agent.name, f"{agent.label}: {agent.description}") for agent in agents),
+        (DOCTOR, DOCTOR_DESCRIPTION),
+        (GENERAL, GENERAL_DESCRIPTION),
+    ]
+
+
+def part_instructions(language: str, request: str | None) -> str:
+    """Added to an agent's prompt: the reply language, and for a Compound Request its part."""
+    lines = [f"\nReply in {decide.LANGUAGE_NAMES[Language(language)]}."]
+    if request is not None:
+        lines.append(
+            "The user's latest message has more than one request; another agent handles the rest. "
+            f"Handle only this part: {request}"
+        )
+    return "\n".join(lines)
+
+
+class ChatState(MessagesState, total=False):
+    """The messages, plus this turn's routing (reset by the coordinator every turn)."""
+
+    route: list[list[str]]  # the parts: [agent, request]
+    language: str
+    part: int  # the part being handled
+    answers: list[str]  # the answers so far, one per part
+    turn_start: int  # messages before this turn's agents ran (the user's message included)
+    part_start: int  # where the current part's own messages begin
 
 
 # --- The graph --------------------------------------------------------------------
@@ -181,9 +215,13 @@ class _Turn:
         self.tools = {agent.name: {tool.name: tool for tool in agent.tools(self.context)} for agent in self.agents}
 
     def compile(self, checkpointer: SqliteSaver):
-        builder = StateGraph(MessagesState)
+        builder = StateGraph(ChatState)
         builder.add_node(COORDINATOR, self._coordinator)
+        builder.add_node("next_part", self._next_part)
+        builder.add_node("general", self._general)
+        builder.add_node("merge", self._merge)
         builder.add_edge(START, COORDINATOR)
+        builder.add_edge("merge", END)
         for agent in self.agents:
             builder.add_node(agent.name, self._agent_node(agent))
             builder.add_node(agent.tools_node, self._tools_node(agent))
@@ -202,45 +240,109 @@ class _Turn:
             return AIMessage(content="", name=agent)
         return AIMessage(content=text_of(reply.content), tool_calls=list(reply.tool_calls or []), name=agent)
 
-    def _coordinator(self, state: MessagesState) -> Command:
+    def _coordinator(self, state: ChatState) -> Command:
         emit("agent_step", agent=COORDINATOR, label=COORDINATOR_LABEL)
-        model = self.llm.get_chat_model(Purpose.COORDINATOR)
-        transfers = {agent.transfer_tool: agent for agent in self.agents}
-        if transfers:
-            model = model.bind_tools([_transfer_tool(agent) for agent in self.agents])
-        prompt = coordinator_prompt(self.context.caller, self.clinic_name, self.clock.today().isoformat(), self.agents)
+        message = text_of(state["messages"][-1].content)
+        settings = self.context.app.state.settings
+
+        def emergency(language: Language, via: str) -> Command:
+            emit("agent_step", agent=COORDINATOR, label=COORDINATOR_LABEL, decision="red_flag", route=[], via=via)
+            reply = decide.emergency_reply(language, settings.clinic_name, settings.clinic_phone)
+            return Command(update={"messages": [AIMessage(reply, name=COORDINATOR)]}, goto=END)
+
+        # 1. Red Flag keywords: no LLM call at all.
+        if (language := decide.red_flag_language(message)) is not None:
+            return emergency(language, "keywords")
+
+        # 2. One route call: Red Flag, language and parts.
+        choices = route_choices(self.agents)
+        model = self.llm.get_chat_model(Purpose.COORDINATOR).bind_tools([decide.route_tool(choices)])
+        prompt = coordinator_prompt(self.context.caller, self.clinic_name, self.clock.today().isoformat())
+        prompt += "\n" + decide.route_instructions(choices)
         reply = self._ask(model, [SystemMessage(prompt), *state["messages"]], COORDINATOR)
-
-        calls = [call for call in reply.tool_calls if call["name"] in transfers]
-        if not calls:
+        call = next((c for c in reply.tool_calls if c["name"] == decide.ROUTE_TOOL), None)
+        if call is None:  # the model answered without routing: that is the reply
             return Command(update={"messages": [_final(reply)]}, goto=END)
-        target = transfers[calls[0]["name"]]
-        answers = [
-            ToolMessage(f"Handed over to {target.label}.", tool_call_id=call["id"], name=call["name"]) for call in calls
-        ]
-        handover = AIMessage(content=reply.content, tool_calls=calls, name=COORDINATOR)
-        return Command(update={"messages": [handover, *answers]}, goto=target.name)
+        route = decide.parse_route(call["args"], message, (agent.name for agent in self.agents))
 
-    def _agent_node(self, agent: ChatAgent) -> Callable[[MessagesState], Command]:
+        # 3. Route.
+        if route.red_flag:
+            return emergency(route.language, "llm")
+        if len(route.parts) > decide.MAX_PARTS:
+            emit("agent_step", agent=COORDINATOR, label=COORDINATOR_LABEL, decision="decline", route=[a for a, _ in route.parts])
+            reply = decide.too_many_parts(route.language, len(route.parts))
+            return Command(update={"messages": [AIMessage(reply, name=COORDINATOR)]}, goto=END)
+        emit("agent_step", agent=COORDINATOR, label=COORDINATOR_LABEL, decision="route", route=[a for a, _ in route.parts])
+        return Command(update=_routing(route, len(state["messages"])), goto="next_part")
+
+    def _next_part(self, state: ChatState) -> Command:
+        """Send the next part to its agent; a Doctor part is answered here; then merge."""
+        part, answers = state["part"], list(state["answers"])
+        parts = state["route"]
+        while part < len(parts) and parts[part][0] == DOCTOR:
+            answers.append(decide.doctor_redirect(Language(state["language"])))
+            part += 1
+        update = {"part": part, "answers": answers, "part_start": len(state["messages"])}
+        if part == len(parts):
+            return Command(update=update, goto="merge")
+        target = parts[part][0]
+        return Command(update=update, goto=target if target in self.tools else "general")
+
+    def _view(self, state: ChatState, prompt: str) -> list[BaseMessage]:
+        """What an agent sees for its part: the Conversation up to the user's message, then
+        only its own messages of this part."""
+        messages = state["messages"]
+        if "turn_start" not in state:  # a turn routed before MA-19
+            return [SystemMessage(prompt), *messages]
+        return [SystemMessage(prompt), *messages[: state["turn_start"]], *messages[state["part_start"] :]]
+
+    def _part_prompt(self, state: ChatState, prompt: str) -> str:
+        parts = state.get("route") or []
+        request = parts[state["part"]][1] if len(parts) > 1 else None
+        return prompt + part_instructions(state.get("language", Language.ENGLISH), request)
+
+    def _answered(self, state: ChatState, reply: AIMessage) -> Command:
+        """A part is answered: keep its text for the merge and go on to the next part."""
+        if "route" not in state:  # a turn routed before MA-19
+            return Command(update={"messages": [_final(reply)]}, goto=END)
+        answer = text_of(_final(reply).content)
+        return Command(update={"answers": [*state["answers"], answer], "part": state["part"] + 1}, goto="next_part")
+
+    def _general(self, state: ChatState) -> Command:
+        """The coordinator answers a part itself."""
+        model = self.llm.get_chat_model(Purpose.COORDINATOR)
+        prompt = coordinator_prompt(self.context.caller, self.clinic_name, self.clock.today().isoformat())
+        reply = self._ask(model, self._view(state, self._part_prompt(state, prompt)), COORDINATOR)
+        return self._answered(state, reply)
+
+    def _merge(self, state: ChatState) -> dict[str, Any]:
+        """One reply for the whole message. A single part keeps its agent's name."""
+        parts = state["route"]
+        agents = {agent for agent, _ in parts}
+        name = next(iter(agents)) if len(agents) == 1 and next(iter(agents)) in self.tools else COORDINATOR
+        text = decide.merge(state["answers"]) or EMPTY_REPLY
+        return {"messages": [AIMessage(text, name=name)]}
+
+    def _agent_node(self, agent: ChatAgent) -> Callable[[ChatState], Command]:
         tools = list(self.tools[agent.name].values())
 
-        def node(state: MessagesState) -> Command:
+        def node(state: ChatState) -> Command:
             emit("agent_step", agent=agent.name, label=agent.label)
             model = self.llm.get_chat_model(agent.purpose)
             if tools:
                 model = model.bind_tools(tools)
-            reply = self._ask(model, [SystemMessage(agent.prompt), *state["messages"]], agent.name)
+            reply = self._ask(model, self._view(state, self._part_prompt(state, agent.prompt)), agent.name)
             if reply.tool_calls:
                 return Command(update={"messages": [reply]}, goto=agent.tools_node)
-            return Command(update={"messages": [_final(reply)]}, goto=END)
+            return self._answered(state, reply)
 
         node.__name__ = agent.name
         return node
 
-    def _tools_node(self, agent: ChatAgent) -> Callable[[MessagesState], dict[str, Any]]:
+    def _tools_node(self, agent: ChatAgent) -> Callable[[ChatState], dict[str, Any]]:
         tools = self.tools[agent.name]
 
-        def node(state: MessagesState) -> dict[str, Any]:
+        def node(state: ChatState) -> dict[str, Any]:
             results = []
             for call in state["messages"][-1].tool_calls:
                 name, call_id = call["name"], call["id"]
@@ -254,11 +356,15 @@ class _Turn:
         return node
 
 
-def _transfer_tool(agent: ChatAgent) -> StructuredTool:
-    def transfer() -> str:  # never runs: the coordinator routes on the call itself
-        return agent.label
-
-    return StructuredTool.from_function(transfer, name=agent.transfer_tool, description=agent.description)
+def _routing(route: Route, turn_start: int) -> dict[str, Any]:
+    return {
+        "route": [[agent, request] for agent, request in route.parts],
+        "language": route.language.value,
+        "part": 0,
+        "answers": [],
+        "turn_start": turn_start,
+        "part_start": turn_start,
+    }
 
 
 def _final(reply: AIMessage) -> AIMessage:

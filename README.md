@@ -253,7 +253,7 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 
 - Every Role has an **Assistant** screen (`/<role>/chat`). It has a conversation list, a **New chat** button, replies that stream in as they are written, and a line that says which agent is working and which tool is running. When every model is unavailable, the reply is the friendly "assistant is busy, please use the screens" message.
 - The chat is a LangGraph graph in the supervisor pattern (`mediassist.chat`):
-  - The coordinator answers itself or hands the turn to a specialist agent on `app.state.chat_agents`. Later tickets add the Appointments and Records agent and the Clinical Information agent.
+  - The coordinator answers itself or routes the message to a specialist agent on `app.state.chat_agents`. Later tickets add the Appointments and Records agent and the Clinical Information agent.
   - Each agent is offered only to the Roles it serves, and its tools are built per caller.
   - Each Conversation is one checkpoint thread, saved by the SQLite checkpointer in the app's own database, so it is still there after signing out and in.
 - The REST routes:
@@ -268,6 +268,24 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
   - `error`: `assistant_busy` with the busy message, or `chat_failed`.
 - Tool arguments and results are not streamed. The citation and confirmation cards are placeholders until MA-22 and MA-20.
 - Tests: `backend/tests/test_chat.py`.
+
+## Coordinator: Red Flags, language and routing
+
+The coordinator (`mediassist.coordinator`) handles every chat message in this order:
+
+1. **Red Flag keywords.** The message is checked against a phrase list in English and Roman Urdu, such as "chest pain" / "seene mein dard", "heavy bleeding" / "bohat khoon" and "can't breathe" / "saans nahi aa rahi". On a match the fixed **Emergency Reply** comes back at once, with no LLM call: go to emergency care or call 1122, plus the Clinic's number (`CLINIC_PHONE`). It is in Roman Urdu when the phrase was. The list is in `backend/mediassist/data/red_flags.json`. Add spelling variants there as separate phrases. Matching ignores case and punctuation and works on whole words.
+2. **The route call.** The coordinator model calls one `route` tool. It says whether the message is a Red Flag after all (the LLM's own check), the language (English or Roman Urdu) and each separate request in the message, with the agent that should handle it.
+3. **Routing.**
+   - Appointments and records go to the Appointments and Records agent.
+   - Clinic and medicine information and SOAP drafting go to the Clinical Information agent.
+   - Diagnosis and "should I take this?" get a fixed redirect to a Doctor.
+   - Greetings and anything else the coordinator answers itself. So does a request for an agent the caller's Role isn't offered.
+   - Every agent is told to reply in the user's language.
+4. **Compound Requests.** A message with two requests, such as "Book with Dr. Sara kal and what are the clinic timings?", is split. Each part goes to its agent, which sees only its own part. The answers are merged into one reply. A message with more than two requests is politely declined, with an explanation.
+
+Each routing decision is an `agent_step` event from the coordinator with two extra fields. `decision` is `red_flag`, `route` or `decline`. `route` lists the agents. A Red Flag also has `via`, which is `keywords` or `llm`.
+
+Tests: `backend/tests/test_coordinator.py`.
 
 ## Coming later
 

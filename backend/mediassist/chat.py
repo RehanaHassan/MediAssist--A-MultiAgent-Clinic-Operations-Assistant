@@ -12,8 +12,8 @@ in SQLite, streamed to the browser as Server-Sent Events.
 The coordinator (MA-19, `mediassist.coordinator`) checks Red Flag keywords first, then
 makes one `route` call: Red Flag or not, the user's language, and up to two parts, each
 for one of the specialist agents registered on `app.state.chat_agents` (the
-Appointments and Records agent, MA-20; the Clinical Information agent comes later),
-for a Doctor (a fixed redirect), or for itself. Each agent is offered only to the Roles it
+Appointments and Records agent, MA-20; the Clinical Information agent, MA-22), for a
+Doctor (a fixed redirect), or for itself. Each agent is offered only to the Roles it
 serves, and its tools are built per caller, so a tool never takes the caller's identity
 from the model.
 
@@ -33,11 +33,17 @@ A turn streams these events, in this order of appearance:
     text_delta         {agent, text}             a piece of reply text, as it is written
     tool_call          {agent, tool, call_id}    a tool starts
     tool_result        {agent, tool, call_id, ok}
-    citation           {...}                     a Reference Document passage (MA-22)
+    citation           {agent, document_id, document, source_url, source_date, passage}
+                                                 a Reference Document the answer is drawn from (MA-22)
     confirmation_card  {interrupt_id, action, doctor, date, time, language, ...}
                                                  a write waits for Confirm or Cancel (MA-20)
-    final_text         {agent, text}             the whole reply; replaces the deltas
+    final_text         {agent, text}             the whole reply; replaces the deltas; with
+                       {..., citations}          the citations again, if it has any (MA-22)
     error              {code, message}           e.g. assistant_busy with BUSY_MESSAGE
+
+An agent can also answer without the tool loop (`ChatAgent.respond`): the Clinical
+Information agent retrieves passages and answers from them alone, and its citations
+are kept with the reply, so a reopened Conversation shows them again.
 
 Tool arguments and results are not sent: they can hold personal data, and the screen
 only needs to say which tool is running.
@@ -117,6 +123,26 @@ def _no_tools(_context: ChatContext) -> Sequence[BaseTool]:
 
 
 @dataclass(frozen=True)
+class AgentRequest:
+    """What an agent with its own `respond` gets for one part of a turn."""
+
+    context: ChatContext
+    llm: LLMFactory
+    request: str  # its part of the user's latest message (the whole message if one part)
+    language: Language
+    history: list[BaseMessage]  # the Conversation up to and including the user's message
+    instructions: str  # the reply language, and for a Compound Request which part to handle
+
+
+@dataclass(frozen=True)
+class AgentReply:
+    """An agent's answer to its part, and the Reference Documents it is drawn from."""
+
+    text: str
+    citations: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
 class ChatAgent:
     """A specialist the coordinator can hand a turn to."""
 
@@ -130,6 +156,9 @@ class ChatAgent:
     # Prompt lines built per turn from the caller and the user's latest message
     # (today's date, what "kal" means), added after `prompt`.
     briefing: Callable[[ChatContext, str], str] | None = None
+    # Answers the part itself instead of the model-and-tools loop (MA-22). Its citations
+    # are sent as `citation` events and kept with the reply.
+    respond: Callable[[AgentRequest], AgentReply] | None = None
 
     @property
     def tools_node(self) -> str:
@@ -164,7 +193,10 @@ def text_of(content: Any) -> str:
     return ""
 
 
-DOCTOR_DESCRIPTION = "diagnosis, what a symptom or illness means, or whether the user should take a medicine"
+DOCTOR_DESCRIPTION = (
+    "diagnosis (what illness the user has, what their symptoms mean), whether the user should take a medicine, "
+    "or how much of a medicine they should take (personal dosing)"
+)
 GENERAL_DESCRIPTION = "greetings, thanks, questions about the assistant, and anything no other agent covers (you answer it)"
 
 
@@ -208,6 +240,7 @@ class ChatState(MessagesState, total=False):
     answers: list[str]  # the answers so far, one per part
     turn_start: int  # messages before this turn's agents ran (the user's message included)
     part_start: int  # where the current part's own messages begin
+    citations: list[dict[str, Any]]  # this turn's citations so far (MA-22)
 
 
 # --- The graph --------------------------------------------------------------------
@@ -313,12 +346,15 @@ class _Turn:
         request = parts[state["part"]][1] if len(parts) > 1 else None
         return prompt + part_instructions(state.get("language", Language.ENGLISH), request)
 
-    def _answered(self, state: ChatState, reply: AIMessage) -> Command:
-        """A part is answered: keep its text for the merge and go on to the next part."""
+    def _answered(self, state: ChatState, reply: AIMessage, citations: Sequence[dict[str, Any]] = ()) -> Command:
+        """A part is answered: keep its text (and citations) for the merge and go on to the next part."""
         if "route" not in state:  # a turn routed before MA-19
             return Command(update={"messages": [_final(reply)]}, goto=END)
         answer = text_of(_final(reply).content)
-        return Command(update={"answers": [*state["answers"], answer], "part": state["part"] + 1}, goto="next_part")
+        update: dict[str, Any] = {"answers": [*state["answers"], answer], "part": state["part"] + 1}
+        if citations:
+            update["citations"] = [*state.get("citations", []), *citations]
+        return Command(update=update, goto="next_part")
 
     def _general(self, state: ChatState) -> Command:
         """The coordinator answers a part itself."""
@@ -333,13 +369,35 @@ class _Turn:
         agents = {agent for agent, _ in parts}
         name = next(iter(agents)) if len(agents) == 1 and next(iter(agents)) in self.tools else COORDINATOR
         text = decide.merge(state["answers"]) or EMPTY_REPLY
-        return {"messages": [AIMessage(text, name=name)]}
+        citations = state.get("citations") or []
+        metadata = {"citations": citations} if citations else {}
+        return {"messages": [AIMessage(text, name=name, response_metadata=metadata)]}
+
+    def _respond(self, agent: ChatAgent, state: ChatState) -> Command:
+        """An agent that answers its part itself; its citations go to the browser now."""
+        assert agent.respond is not None
+        language = Language(state.get("language", Language.ENGLISH))
+        request = AgentRequest(
+            context=self.context,
+            llm=self.llm,
+            request=_latest_request(state),
+            language=language,
+            history=self._view(state, "")[1:],
+            instructions=self._part_prompt(state, ""),
+        )
+        reply = agent.respond(request)
+        citations = [{"agent": agent.name, **citation} for citation in reply.citations]
+        for citation in citations:
+            emit("citation", **citation)
+        return self._answered(state, AIMessage(reply.text, name=agent.name), citations)
 
     def _agent_node(self, agent: ChatAgent) -> Callable[[ChatState], Command]:
         tools = list(self.tools[agent.name].values())
 
         def node(state: ChatState) -> Command:
             emit("agent_step", agent=agent.name, label=agent.label)
+            if agent.respond is not None:
+                return self._respond(agent, state)
             model = self.llm.get_chat_model(agent.purpose)
             if tools:
                 model = model.bind_tools(tools)
@@ -395,6 +453,11 @@ def _latest_request(state: ChatState) -> str:
     return ""
 
 
+def citations_of(message: BaseMessage) -> list[dict[str, Any]]:
+    """The citations kept with a reply (MA-22); none for other messages."""
+    return list(getattr(message, "response_metadata", {}).get("citations", []))
+
+
 def _routing(route: Route, turn_start: int) -> dict[str, Any]:
     return {
         "route": [[agent, request] for agent, request in route.parts],
@@ -403,6 +466,7 @@ def _routing(route: Route, turn_start: int) -> dict[str, Any]:
         "answers": [],
         "turn_start": turn_start,
         "part_start": turn_start,
+        "citations": [],
     }
 
 
@@ -474,7 +538,10 @@ class ChatService:
             if isinstance(message, HumanMessage):
                 shown.append({"role": "user", "text": text_of(message.content), "agent": None})
             elif isinstance(message, AIMessage) and not message.tool_calls and text_of(message.content):
-                shown.append({"role": "assistant", "text": text_of(message.content), "agent": message.name})
+                reply = {"role": "assistant", "text": text_of(message.content), "agent": message.name}
+                if citations := citations_of(message):
+                    reply["citations"] = citations
+                shown.append(reply)
         return shown
 
     def _graph(self, caller: Caller):
@@ -546,7 +613,10 @@ class ChatService:
                     yield sse("confirmation_card", card)
             else:
                 last = graph.get_state(config).values["messages"][-1]
-                yield sse("final_text", {"agent": last.name, "text": text_of(last.content)})
+                final = {"agent": last.name, "text": text_of(last.content)}
+                if citations := citations_of(last):
+                    final["citations"] = citations
+                yield sse("final_text", final)
         except AssistantBusy as busy:
             outcome = "busy"
             yield sse("error", {"code": busy.code, "message": busy.message})

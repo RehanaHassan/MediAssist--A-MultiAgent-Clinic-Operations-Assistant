@@ -2,32 +2,134 @@
 
 Multi-agent assistant for small clinics: patients book, reschedule and cancel appointments by chat in English or Roman Urdu, and get cited answers about the clinic and medicines. Doctors turn consultation notes into SOAP drafts they approve. Built with FastAPI, React, LangGraph, MCP and RAG on free LLM APIs.
 
+- **Set up and run it:** [Set up from a fresh clone](#set-up-from-a-fresh-clone), below
+- **Show it:** [Demo script](docs/demo-script.md), every Role in about 20 minutes
 - Spec: [docs/spec/mediassist-spec.md](docs/spec/mediassist-spec.md)
 - Decisions: [docs/adr/](docs/adr/)
 - Vocabulary: [GLOSSARY.md](GLOSSARY.md)
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Browser
+        UI["React frontend<br/>Vite · TypeScript · Tailwind<br/>screens per Role + Assistant chat"]
+    end
+
+    subgraph BACKEND["FastAPI backend (one process)"]
+        REST["REST endpoints<br/>(screens)"]
+        SSE["Chat endpoint<br/>(Server-Sent Events)"]
+        subgraph CHAT["LangGraph chat (supervisor pattern)"]
+            COORD["Coordinator<br/>Red Flags · language · routing<br/>Compound Requests"]
+            APPT["Appointments and<br/>Records agent"]
+            INFO["Clinical Information<br/>agent"]
+            SOAP["SOAP Draft<br/>(Doctors)"]
+        end
+        subgraph MCPS["MCP servers (FastMCP, built per caller)"]
+            MCPA["Appointments server"]
+            MCPP["Patient records server"]
+        end
+        SVC["Domain services<br/>booking rules · access table<br/>Activity Log · email outbox"]
+        LLM["LLM factory<br/>fallback chain + eval cache"]
+        EMB["Local embeddings<br/>multilingual-e5-small"]
+    end
+
+    DB[("SQLite<br/>clinic data, Conversations<br/>(checkpointer), Activity Log")]
+    CHROMA[("ChromaDB<br/>Reference Documents<br/>search index")]
+    FB["Firebase Authentication"]
+    GROQ["Groq API<br/>(main)"]
+    GEM["Gemini API<br/>(backup)"]
+    GMAIL["Gmail SMTP"]
+
+    UI -- "sign in" --> FB
+    UI -- "ID token on every request" --> REST
+    UI --> SSE
+    REST -- "verify token" --> FB
+    REST --> SVC
+    SSE --> COORD
+    COORD --> APPT
+    COORD --> INFO
+    COORD --> SOAP
+    APPT -- "MCP tools only" --> MCPA
+    APPT --> MCPP
+    SOAP -- "read-only tools,<br/>add_visit_note after approval" --> MCPP
+    MCPA --> SVC
+    MCPP --> SVC
+    INFO --> EMB --> CHROMA
+    COORD & APPT & INFO & SOAP --> LLM
+    LLM --> GROQ
+    LLM -. "on rate limit, quota,<br/>timeout or 5xx" .-> GEM
+    SVC --> DB
+    SVC -- "Notification Emails" --> GMAIL
+```
+
+- **One backend process.** The screens call REST endpoints, and the chat streams over Server-Sent Events. Both reach the same domain services, so the booking rules and the access table live in one place. The screens never call an LLM, so they keep working when the assistant is busy.
+- **The chat** is a LangGraph graph. The **Coordinator** checks every message for Red Flags (keywords first, with no LLM call, then the model's own check). It detects the language, splits a Compound Request into at most two parts and routes each part. The specialists are the **Appointments and Records agent**, the **Clinical Information agent** and, for Doctors, the **SOAP Draft**. Each Conversation is a checkpoint thread in SQLite.
+- **The MCP servers** run in-process. The backend builds them for the signed-in caller, so identity and Role are never tool arguments the model could change. The Appointments and Records agent reaches the database only through them. Every write pauses for a Confirmation card, and every tool call writes an Activity Log entry.
+- **The Clinical Information agent** answers only from the Reference Documents in ChromaDB, embedded locally, and always cites them. Visit Notes are never indexed (ADR 0004).
+- **External services**, all on free tiers:
+  - **Firebase Authentication** proves who someone is. Their Role lives in SQLite (ADR 0003).
+  - **Groq**, then **Gemini**, answer the LLM calls (ADR 0001).
+  - **Gmail SMTP** sends the Notification Emails.
 
 ## Layout
 
 ```
 backend/    FastAPI app (Python 3.11+), pytest suite
 frontend/   Vite + React + TypeScript + Tailwind + shadcn/ui
-docs/       spec, ADRs, tickets
+docs/       spec, ADRs, tickets, demo script, evaluation report
 data/       local SQLite database, ChromaDB index, eval cache (gitignored, created on first run)
 .env        your local configuration (gitignored), copied from .env.example
 ```
 
-## Prerequisites
+## Set up from a fresh clone
 
-- Python 3.11 or newer
-- Node.js 20 or newer
+Follow these steps in order, on Windows with PowerShell; macOS and Linux differences are noted. Setting up takes about 30 minutes, most of it creating the free accounts in step 3.
 
-## Setup
+### 1. Prerequisites
+
+- Python 3.11 or newer (CI uses 3.11)
+- Node.js 20 or newer (CI uses 22)
+- Git, and about 3 GB of free disk space for the Python packages (PyTorch for the local embeddings) and the embedding model
+- Internet access: sign-in, the LLM APIs and email are cloud services
+
+### 2. Clone and create `.env`
 
 ```powershell
-Copy-Item .env.example .env   # then fill in the values you have
+git clone <this repository's URL> MediAssist
+cd MediAssist
+Copy-Item .env.example .env          # macOS/Linux: cp .env.example .env
 ```
 
-Backend:
+Backend and frontend both read this one `.env` at the repo root. [.env.example](.env.example) explains every variable; the next step fills in the ones that need an account. Also set `CLINIC_PHONE`: the Emergency Reply shows it next to 1122.
+
+### 3. Create the free accounts and put their keys in `.env`
+
+**Firebase** (sign-in, required):
+
+1. Create a project in the [Firebase console](https://console.firebase.google.com/) (the free Spark plan is enough).
+2. **Authentication → Sign-in method**: enable **Email/Password** and **Google**.
+3. **Project settings → Your apps**: add a Web app. Copy its `apiKey`, `authDomain`, `projectId` and `appId` into `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` and `VITE_FIREBASE_APP_ID`.
+4. **Project settings → Service accounts → Generate new private key**: save the JSON file outside the repo, and set `FIREBASE_SERVICE_ACCOUNT_PATH` to its full path. Never commit this file. `.gitignore` already blocks `*service-account*.json` and `firebase-adminsdk*.json`.
+
+**Groq and Gemini** (the chat, at least one required):
+
+- **Groq**, the main provider: sign in at [console.groq.com/keys](https://console.groq.com/keys), choose **Create API Key**, and set `GROQ_API_KEY`.
+- **Gemini**, the backup: sign in at [aistudio.google.com/apikey](https://aistudio.google.com/apikey), choose **Create API key**, and set `GEMINI_API_KEY`.
+- Both are free. With only one key, the chat still works, but there are fewer fallbacks when a free-tier rate limit is hit. With neither key, everything except the chat works, and the chat shows the "assistant is busy" message.
+
+**Gmail** (Notification Emails, optional):
+
+1. Create a new Gmail account just for MediAssist (spec, Q31). Don't use your personal one.
+2. In that account, go to **Google Account → Security** and turn on **2-Step Verification**.
+3. Open [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), create an App Password named `MediAssist` and copy the 16 characters.
+4. Set `GMAIL_ADDRESS` to the new address and `GMAIL_APP_PASSWORD` to the App Password, without spaces.
+
+Without these two values, emails are queued and marked failed, and nothing else is affected.
+
+**Demo passwords** (required for the seed): set `DEMO_PATIENT_PASSWORD`, `DEMO_DOCTOR_PASSWORD`, `DEMO_RECEPTIONIST_PASSWORD` and `DEMO_ADMIN_PASSWORD`. Each must have at least 8 characters, and all four must be different. You choose them, and they stay only in `.env`.
+
+### 4. Install the backend
 
 ```powershell
 cd backend
@@ -36,28 +138,78 @@ python -m venv .venv
 pip install -e ".[dev]"
 ```
 
-Frontend:
+Every backend command below runs from `backend/` with this venv active.
+
+### 5. Seed the demo Clinic
+
+```powershell
+python -m mediassist.setup
+```
+
+This creates the Firebase accounts and the matching SQLite data: 4 Doctors, a Receptionist, an Admin, 40 Patients, about 2 weeks of history and upcoming Appointments. It prints the demo accounts. See [Demo Clinic (seed)](#demo-clinic-seed) for details and `--reset`.
+
+### 6. Load the Reference Documents
+
+```powershell
+python -m mediassist.reference_documents
+```
+
+This indexes the starter clinic FAQ, policies, test-preparation guide and medicine leaflets into ChromaDB. The first run downloads the embedding model, about 470 MB. It is safe to run again.
+
+### 7. Install the frontend
+
+In a second terminal, from the repo root:
 
 ```powershell
 cd frontend
 npm install
 ```
 
-## Run
+### 8. Run
 
-Backend (http://localhost:8000, API docs at `/docs`), from `backend/` with the venv active:
+Start the backend on http://localhost:8000, with API docs at `/docs`. Run it from `backend/` with the venv active:
 
 ```powershell
 uvicorn mediassist.main:create_app --factory --reload
 ```
 
-Frontend (http://localhost:5173), from `frontend/`:
+Start the frontend on http://localhost:5173, from `frontend/`:
 
 ```powershell
 npm run dev
 ```
 
-Open http://localhost:5173 and sign in. Each Role lands on its own home screen (`/patient`, `/doctor`, `/reception`, `/admin`) and cannot open another Role's screens. The sign-in page also shows whether the frontend can reach the backend's `/health` endpoint.
+Open http://localhost:5173 and sign in with a [demo account](#demo-clinic-seed). Each Role lands on its own home screen (`/patient`, `/doctor`, `/reception`, `/admin`) and cannot open another Role's screens. The sign-in page also shows whether the frontend can reach the backend's `/health` endpoint.
+
+### 9. Check that it works
+
+- **Chat:** sign in as a Patient, open **Assistant**, and ask "What are the clinic timings?". The answer should have a citation card.
+- **Tests:** `pytest` from `backend/` should pass. It needs no keys or accounts (see [Test](#test)).
+- **Speed:** `python -m mediassist.performance` checks the speed targets offline (see [MA-25](#performance-robustness-and-responsive-check-ma-25)).
+- **Evaluation:** `python -m mediassist.evaluation` writes the evaluation report to `docs/evaluation/` (see [Evaluation](#evaluation-ma-24)). It uses your LLM keys and takes a while on the free tiers, so run it once before a demo.
+
+### Commands at a glance
+
+| What | Where | Command |
+|---|---|---|
+| Seed or top up the demo Clinic | `backend/` | `python -m mediassist.setup` |
+| Wipe and seed again | `backend/` | `python -m mediassist.setup --reset` |
+| Index the Reference Documents | `backend/` | `python -m mediassist.reference_documents` |
+| Run the backend | `backend/` | `uvicorn mediassist.main:create_app --factory --reload` |
+| Run the frontend | `frontend/` | `npm run dev` |
+| Backend tests | `backend/` | `pytest` |
+| Frontend checks | `frontend/` | `npm run lint`, `npm run typecheck`, `npm run build` |
+| Speed targets | `backend/` | `python -m mediassist.performance` |
+| Evaluation report | `backend/` | `python -m mediassist.evaluation` |
+
+### Troubleshooting
+
+- **Sign-in shows a configuration message:** a `VITE_FIREBASE_*` value is missing. Restart `npm run dev` after editing `.env`.
+- **The API answers 503 on every screen:** `FIREBASE_SERVICE_ACCOUNT_PATH` is empty or points to a missing file. Restart the backend after fixing it.
+- **The chat says the assistant is busy:** no LLM key is set, or every model has hit its free-tier limit. Wait a minute, or add the other provider's key. The screens still work.
+- **"I couldn't find this in our documents" for every question:** the Reference Documents aren't indexed yet. Run step 6.
+- **Port 5173 is in use:** the frontend needs exactly this port, because the backend's `CORS_ORIGINS` allows only it. Stop the other process.
+- **No email arrives:** seeded people have `@example.com` addresses, so their mail goes nowhere. Sign up with a real address to receive emails ([demo script](docs/demo-script.md), step 0).
 
 ## Test
 
@@ -89,12 +241,7 @@ Every variable is listed and explained in [.env.example](.env.example). Backend 
 
 ## Sign-in (Firebase, ADR 0003)
 
-Firebase only proves who someone is; their Role lives in our SQLite database. One-time setup:
-
-1. Create a project in the [Firebase console](https://console.firebase.google.com/) (free Spark plan).
-2. **Authentication → Sign-in method**: enable **Email/Password** and **Google**.
-3. **Project settings → Your apps**: add a Web app and copy its config into the `VITE_FIREBASE_*` variables in `.env`.
-4. **Project settings → Service accounts → Generate new private key**: save the JSON outside the repo (or anywhere gitignored) and set `FIREBASE_SERVICE_ACCOUNT_PATH` to it.
+Firebase only proves who someone is; their Role lives in our SQLite database. The one-time Firebase project setup is [step 3](#3-create-the-free-accounts-and-put-their-keys-in-env) of the setup.
 
 How it works:
 

@@ -6,4 +6,4 @@ The proposal named Streamlit as the interface. We build a FastAPI backend and a 
 - confirm/cancel buttons before an appointment changes
 - separate pages for appointments, patient records and admin set-up.
 
-Streamlit's rerun-on-every-interaction model and fixed layouts make these awkward. The trade-off is more frontend work before the 23 Dec deadline.
+Streamlit's rerun-on-every-interaction model and fixed layouts make these awkward. The trade-off is more frontend work before the deadline (23 Dec when this was decided, moved to 19 Dec on 2026-12-14).

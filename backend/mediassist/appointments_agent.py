@@ -36,6 +36,12 @@ LABEL = "Appointments and Records"
 # the Doctor's approval of a SOAP Draft (MA-23).
 OTHER_AGENTS_TOOLS = frozenset({"add_visit_note"})
 
+# Writes a Doctor may not make: offered them, the model would show a Confirmation card
+# the server then refuses on Confirm.
+NOT_FOR_DOCTORS = frozenset(
+    {"book_appointment", "reschedule_appointment", "cancel_appointment", "mark_no_show", "register_walk_in_patient"}
+)
+
 DESCRIPTION = (
     "booking, rescheduling or cancelling Appointments, the clinic's Doctors and their specialties, "
     "free Slots and Doctors' availability, "
@@ -67,6 +73,7 @@ How you work:
 - same_doctor_same_day means any other time with that Doctor that day is refused too: offer to
   reschedule the Appointment they already have, or free times on another day.
 - Never make up Doctors, Slots, Appointments or visits: say only what your tools returned.
+- Never show ids to the user: name the Doctor, Patient, date and time instead.
 - Never give medical advice; for symptoms or medicines, suggest seeing a Doctor.
 - Keep replies short. Write dates like "Friday 18 December" and times like 10:00."""
 
@@ -102,6 +109,12 @@ def briefing(context: ChatContext, message: str) -> str:
         f"The next two weeks: {dates.calendar(today)}.",
         '"kal" usually means tomorrow; if the user is talking about the past, it means yesterday.',
     ]
+    if context.caller.role is Role.DOCTOR and context.caller.doctor_id is not None:
+        doctor_id = context.caller.doctor_id
+        lines.append(
+            f"The Doctor you are helping has doctor_id {doctor_id}. Their own Appointments, their day "
+            f"and their next Patient mean list_appointments with doctor_id {doctor_id}."
+        )
     if hint := dates.describe(message, today):
         lines.append(hint)
     return "\n".join(line for line in lines if line)
@@ -112,7 +125,8 @@ def tools(context: ChatContext) -> list[BaseTool]:
         appointments_server_for(context.app, context.caller),
         patient_records_server_for(context.app, context.caller),
     ]
-    return confirmed_tools(MCPToolbox.discover(servers, exclude=OTHER_AGENTS_TOOLS), confirmation_card)
+    exclude = OTHER_AGENTS_TOOLS | (NOT_FOR_DOCTORS if context.caller.role is Role.DOCTOR else frozenset())
+    return confirmed_tools(MCPToolbox.discover(servers, exclude=exclude), confirmation_card)
 
 
 # --- Confirmation cards ---------------------------------------------------------------

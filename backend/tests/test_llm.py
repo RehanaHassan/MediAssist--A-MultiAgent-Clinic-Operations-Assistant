@@ -122,6 +122,25 @@ def test_streaming_falls_back_before_the_first_chunk():
     assert "".join(chunk.content for chunk in chunks) == "Hello from Qwen"
 
 
+class _EmptyThenLimited(ScriptedLLM):
+    """Streams one empty chunk (as Groq's first names only the role), then hits a rate limit."""
+
+    def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+        from langchain_core.messages import AIMessageChunk
+        from langchain_core.outputs import ChatGenerationChunk
+
+        yield ChatGenerationChunk(message=AIMessageChunk(content=""))
+        raise Unavailable(429, "rate limit reached")
+
+
+def test_streaming_falls_back_after_an_empty_first_chunk():
+    model = LLMFactory.from_models(_EmptyThenLimited(name="groq-llama"), ScriptedLLM(name="groq-qwen").script("Hello from Qwen"))
+
+    chunks = list(model.get_chat_model(Purpose.COORDINATOR).stream(PROMPT))
+
+    assert "".join(chunk.content for chunk in chunks) == "Hello from Qwen"
+
+
 def test_streaming_with_every_model_failing_is_busy():
     llama, qwen, gemini = chain([Unavailable(429)], [Unavailable(429)], [Unavailable(503)])
     model = LLMFactory.from_models(llama, qwen, gemini).get_chat_model(Purpose.COORDINATOR)

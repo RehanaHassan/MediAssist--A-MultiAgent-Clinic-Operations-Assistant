@@ -48,7 +48,7 @@ log = logging.getLogger("mediassist.llm")
 
 BUSY_MESSAGE = (
     "The assistant is busy right now, please use the screens instead. "
-    "You can book, reschedule and cancel there, or try the chat again in a few minutes."
+    "They do everything the chat does, or try the chat again in a few minutes."
 )
 
 
@@ -195,6 +195,11 @@ class EvalCache:
 _MEMBER_CONFIG: dict[str, Any] = {"callbacks": []}
 
 
+def _has_output(message: BaseMessage) -> bool:
+    """True once a chunk carries reply content or a tool call, which the user may already see."""
+    return bool(message.content) or bool(getattr(message, "tool_call_chunks", None) or getattr(message, "tool_calls", None))
+
+
 def _as_chunk(message: BaseMessage) -> AIMessageChunk:
     """A whole reply as one stream chunk (models that can't stream yield whole messages)."""
     if isinstance(message, AIMessageChunk):
@@ -318,8 +323,9 @@ class FallbackChatModel(BaseChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
-        """Falls back only before the first chunk; a model that fails mid-reply makes
-        the whole reply busy, since half an answer can't be finished by another model."""
+        """Falls back only before the reply's first text or tool call; a model that fails
+        mid-reply makes the whole reply busy, since half an answer can't be finished by
+        another model. Empty chunks (Groq's first names only the role) don't count."""
         if self.eval_cache is not None:
             result = self._generate(messages, stop, run_manager, **kwargs)
             yield ChatGenerationChunk(message=_as_chunk(result.generations[0].message))
@@ -329,7 +335,7 @@ class FallbackChatModel(BaseChatModel):
             started = False
             try:
                 for chunk in self._link(model).stream(messages, _MEMBER_CONFIG, stop=stop, **kwargs):
-                    started = True
+                    started = started or _has_output(chunk)
                     yield ChatGenerationChunk(message=_as_chunk(chunk))
                 return
             except Exception as error:
@@ -356,7 +362,7 @@ class FallbackChatModel(BaseChatModel):
             started = False
             try:
                 async for chunk in self._link(model).astream(messages, _MEMBER_CONFIG, stop=stop, **kwargs):
-                    started = True
+                    started = started or _has_output(chunk)
                     yield ChatGenerationChunk(message=_as_chunk(chunk))
                 return
             except Exception as error:

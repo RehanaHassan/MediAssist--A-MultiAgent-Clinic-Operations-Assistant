@@ -30,6 +30,8 @@ dependencies = [
     "chromadb>=1.0",
     "sentence-transformers>=3.0",
     "pypdf>=5.0",
+    # The evaluation's labelled queries are YAML (MA-24)
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -42,7 +44,7 @@ dev = [
 include = ["mediassist*"]
 
 [tool.setuptools.package-data]
-mediassist = ["data/*.json", "data/reference_documents/*.md"]
+mediassist = ["data/*.json", "data/*.yaml", "data/reference_documents/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

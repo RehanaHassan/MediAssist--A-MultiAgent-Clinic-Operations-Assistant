@@ -235,7 +235,7 @@ export function BookPage() {
                         <span className="font-medium">{d === clinic.today ? 'Today' : formatShortDay(d).split(' ')[0]}</span>
                         <span>{formatShortDay(d).split(' ').slice(1).join(' ')}</span>
                         <span className={cn('text-xs', day === d ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
-                          {free ? `${free} free` : 'Full'}
+                          {free ? `${free} free` : 'No times'}
                         </span>
                       </button>
                     )

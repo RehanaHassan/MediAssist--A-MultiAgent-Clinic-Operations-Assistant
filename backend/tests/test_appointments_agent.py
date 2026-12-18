@@ -137,7 +137,18 @@ def test_the_prompt_resolves_relative_dates_in_clinic_time(client, as_, people, 
     assert "'kal' = Friday 2026-12-18" in prompt.content
     assert "'subah 10 baje' = 10:00" in prompt.content
     assert "Leave patient_id out" in prompt.content
+    assert "Appointment sirf 14 din aage tak book ho sakti hai." in prompt.content
     assert prompt.content.endswith("Reply in Roman Urdu (Urdu written in English letters).")
+
+
+def test_the_roman_urdu_wordings_stay_out_of_an_english_prompt(client, as_, people, scripted_llm):
+    headers = as_("patient")
+    conversation_id = start(client, headers)
+    message = "Book Dr. Sara on 15 January at 10am"
+    scripted_llm.script(routed(("appointments", message)), "Appointments can be booked up to 14 days ahead.")
+    send(client, headers, conversation_id, message)
+
+    assert "14 din" not in scripted_llm.calls[-1][0].content
 
 
 def test_free_slots_are_read_without_a_card(client, as_, people, scripted_llm, db_session):

@@ -105,6 +105,18 @@ def detect_language(message: str) -> Language:
     return Language.ENGLISH
 
 
+def clear_language(message: str) -> Language | None:
+    """The message's language when the words leave no doubt: English with no Roman Urdu
+    word in three or more words, or plainly Roman Urdu. None when it is mixed or short."""
+    found = words(message)
+    urdu = sum(word in ROMAN_URDU_WORDS for word in found)
+    if urdu == 0 and len(found) >= 3:
+        return Language.ENGLISH
+    if urdu >= 2 and urdu / len(found) >= 0.25:
+        return Language.ROMAN_URDU
+    return None
+
+
 # --- Fixed replies ------------------------------------------------------------------------
 
 
@@ -206,7 +218,8 @@ def route_instructions(agents: Iterable[tuple[str, str]]) -> str:
     return (
         f"Always call the `{ROUTE_TOOL}` tool first, once, to route the user's latest message:\n"
         "- red_flag: true if it describes a possible medical emergency.\n"
-        "- language: english or roman_urdu.\n"
+        "- language: english or roman_urdu, the language of the latest message itself, even when "
+        "earlier messages used the other one.\n"
         "- parts: every separate request in it, each with the agent that handles it. List all of them, "
         f"even if there are more than {MAX_PARTS}.\n"
         f"The agents:\n{listed}"
@@ -224,4 +237,7 @@ def parse_route(args: Any, message: str, known: Iterable[str]) -> Route:
     parts = tuple(
         (part.agent if part.agent in names else GENERAL, part.request.strip() or message) for part in parsed.parts
     )
-    return Route(parsed.red_flag, parsed.language, parts or ((GENERAL, message),))
+    # A model shown a Roman Urdu conversation tends to call an English message Roman Urdu
+    # too: when the words are clear, they decide.
+    language = clear_language(message) or parsed.language
+    return Route(parsed.red_flag, language, parts or ((GENERAL, message),))

@@ -49,7 +49,7 @@ EXCERPT_LENGTH = 240  # characters of the passage shown on a citation card
 DOCTOR_ONLY_FILE = Path(__file__).parent / "data" / "doctor_only.json"
 
 DESCRIPTION = (
-    "questions about the clinic (timings, fees, location, what to bring, policies), preparing for "
+    "questions about the clinic (timings, fees, location, what to bring, policies; not its Doctors), preparing for "
     "tests (e.g. fasting before a blood test), and general Medicine Information: what a medicine is "
     "used for, its common side effects, storage, precautions and interactions"
 )

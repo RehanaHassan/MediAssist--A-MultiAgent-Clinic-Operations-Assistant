@@ -394,7 +394,7 @@ function Bubble({
       {item.agentLabel && <p className="text-xs text-muted-foreground">{item.agentLabel}</p>}
       {(item.text || (running && !item.error)) && (
         <p className="whitespace-pre-wrap rounded-lg bg-muted px-3 py-2 text-sm">
-          {item.text || <span className="text-muted-foreground">…</span>}
+          {item.text ? <ReplyText text={item.text} /> : <span className="text-muted-foreground">…</span>}
         </p>
       )}
       {item.citations.map((citation, index) => (
@@ -613,5 +613,16 @@ function VisitNoteCard({
         </p>
       )}
     </section>
+  )
+}
+
+/** A reply as plain text with its line breaks; **bold** is drawn bold and its asterisks hidden. */
+function ReplyText({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(\*\*[^*\n]+\*\*)/g).map((piece, index) =>
+        /^\*\*[^*\n]+\*\*$/.test(piece) ? <strong key={index}>{piece.slice(2, -2)}</strong> : piece,
+      )}
+    </>
   )
 }

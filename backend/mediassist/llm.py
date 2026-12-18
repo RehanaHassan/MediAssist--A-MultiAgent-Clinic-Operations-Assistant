@@ -4,9 +4,10 @@
     reply = model.bind_tools(tools).invoke(messages)
 
 The model is a LangChain chat model that tries each link of the fallback chain in turn
-(Groq Llama 3.3 70B, Groq Qwen3 32B, Gemini Flash) and moves on only when a link is
-unavailable: rate limit, quota, timeout, connection or 5xx error. Any other error is a
-bug and propagates. When every link is unavailable it raises `AssistantBusy`, which the
+(Groq GPT-OSS 120B, Groq GPT-OSS 20B, Gemini Flash-Lite) and moves on only when a link is
+unavailable: rate limit, quota, timeout, connection or 5xx error, or a tool call the
+provider refused as malformed (a slip of that model, which the next may not make). Any
+other error is a bug and propagates. When every link is unavailable it raises `AssistantBusy`, which the
 chat turns into `BUSY_MESSAGE`; the screens never call an LLM, so they keep working.
 
 With `EVAL_CACHE=1` every reply is cached on disk, keyed by the chain's models, the
@@ -92,6 +93,24 @@ _UNAVAILABLE_TYPES: tuple[type[BaseException], ...] = (
 )
 _UNAVAILABLE_NAMES = ("RateLimit", "Timeout", "Connection", "ResourceExhausted", "ServiceUnavailable", "InternalServer")
 _QUOTA_WORDS = ("quota", "rate limit", "rate_limit", "too many requests")
+# Groq checks a model's tool call against the tools sent and refuses a malformed one
+# (a tool it was not given, arguments that break the schema): the model slipped.
+_BAD_TOOL_CALL_WORDS = ("tool call validation failed", "tool_use_failed", "failed to call a function")
+
+
+def _without_formats(schema: Any) -> Any:
+    """A tool schema without its string formats ("date-time", "date"). Groq enforces them
+    strictly and refuses "2026-12-25T17:15" for lacking seconds; the tool itself still
+    validates every argument, and accepts that."""
+    if isinstance(schema, dict):
+        return {
+            key: _without_formats(value)
+            for key, value in schema.items()
+            if not (key == "format" and isinstance(value, str))
+        }
+    if isinstance(schema, list):
+        return [_without_formats(value) for value in schema]
+    return schema
 
 
 def _status(error: BaseException) -> int | None:
@@ -104,7 +123,8 @@ def _status(error: BaseException) -> int | None:
 
 def is_unavailable(error: BaseException) -> bool:
     """True for errors that mean "try the next model": rate limit, quota, timeout,
-    connection and 5xx errors, wherever they sit in the exception's cause chain."""
+    connection and 5xx errors, and a tool call the provider refused as malformed,
+    wherever they sit in the exception's cause chain."""
     seen: set[int] = set()
     current: BaseException | None = error
     while current is not None and id(current) not in seen:
@@ -116,7 +136,7 @@ def is_unavailable(error: BaseException) -> bool:
             return True
         if any(name in type(current).__name__ for name in _UNAVAILABLE_NAMES):
             return True
-        if any(word in str(current).lower() for word in _QUOTA_WORDS):
+        if any(word in str(current).lower() for word in (*_QUOTA_WORDS, *_BAD_TOOL_CALL_WORDS)):
             return True
         current = current.__cause__ or current.__context__
     return False
@@ -208,9 +228,12 @@ class FallbackChatModel(BaseChatModel):
 
     def bind_tools(self, tools: Sequence[Any], *, tool_choice: Any = None, **_kwargs: Any) -> FallbackChatModel:
         """Bind the tools on whichever model answers. Tools are stored in OpenAI format,
-        which Groq and Gemini both accept."""
+        which Groq and Gemini both accept, without string formats (see _without_formats)."""
         return self.model_copy(
-            update={"bound_tools": [convert_to_openai_tool(tool) for tool in tools], "tool_choice": tool_choice}
+            update={
+                "bound_tools": [_without_formats(convert_to_openai_tool(tool)) for tool in tools],
+                "tool_choice": tool_choice,
+            }
         )
 
     def _link(self, model: Any) -> Any:
@@ -233,7 +256,10 @@ class FallbackChatModel(BaseChatModel):
     def _unavailable(self, label: str, error: BaseException, failed: list[str]) -> None:
         if not is_unavailable(error):
             raise error
-        log.warning("llm_fallback", extra={"purpose": self.purpose, "model": label, "error": type(error).__name__})
+        log.warning(
+            "llm_fallback",
+            extra={"purpose": self.purpose, "model": label, "error": type(error).__name__, "detail": str(error)[:200]},
+        )
         failed.append(label)
 
     def _busy(self, failed: list[str]) -> AssistantBusy:
@@ -399,7 +425,7 @@ def _groq_builder(model: str, api_key: Any, timeout: float) -> Callable[[], Base
     def build() -> BaseChatModel:
         from langchain_groq import ChatGroq
 
-        # Qwen3 thinks out loud unless told not to; Llama has no reasoning setting.
+        # Qwen3 thinks out loud unless told not to; GPT-OSS keeps its reasoning out of the reply.
         extra = {"reasoning_format": "hidden"} if model.startswith("qwen/qwen3") else {}
         # No SDK retries: on a rate limit the next model answers at once.
         return ChatGroq(model=model, api_key=api_key, temperature=0, max_retries=0, timeout=timeout, **extra)

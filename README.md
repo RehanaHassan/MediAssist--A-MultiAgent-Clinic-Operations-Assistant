@@ -76,6 +76,13 @@ npm run lint
 npm run build
 ```
 
+**CI** (`.github/workflows/ci.yml`, GitHub Actions) runs on every pull request and every push to `main`:
+
+- **Backend tests:** Python 3.11, CPU-only PyTorch, `pip install -e ".[dev]"`, then `pytest`.
+- **Frontend lint, typecheck and build:** Node 22, `npm ci`, then `npm run lint`, `npm run typecheck` and `npm run build`.
+
+The tests use the fakes above, so CI needs no secrets, API keys or model downloads.
+
 ## Configuration
 
 Every variable is listed and explained in [.env.example](.env.example). Backend and frontend share the one `.env` at the repo root; only variables prefixed `VITE_` reach the browser. Relative paths are resolved from the repo root.

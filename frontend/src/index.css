@@ -19,7 +19,8 @@
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  /* MA-25: focus rings in the primary colour (6.6:1 on white; the old grey was 1.4:1). */
+  --ring: oklch(0.45 0.12 175);
 }
 
 @theme inline {
@@ -47,7 +48,14 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
+  }
+  /* MA-25: a visible keyboard focus on links and plain buttons too (components set their own). */
+  a:focus-visible,
+  button:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
   body {
     @apply bg-background text-foreground antialiased;

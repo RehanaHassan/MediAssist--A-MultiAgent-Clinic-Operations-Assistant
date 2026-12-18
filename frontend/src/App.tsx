@@ -1,33 +1,37 @@
-import type { ReactNode } from 'react'
+import { lazy, type ReactNode } from 'react'
 import { createBrowserRouter, RouterProvider } from 'react-router'
 
 import { AuthProvider } from '@/auth/AuthProvider'
 import { PublicOnly, RequireRole, RootRedirect } from '@/auth/guards'
 import { roleHome, type Role } from '@/auth/roles'
 import { Layout } from '@/components/Layout'
-import { ChatPage } from '@/pages/ChatPage'
 import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
-import { ActivityLogPage } from '@/pages/admin/ActivityLogPage'
-import { DoctorSchedulePage } from '@/pages/admin/DoctorSchedulePage'
-import { DoctorsPage } from '@/pages/admin/DoctorsPage'
-import { LeavePage } from '@/pages/admin/LeavePage'
-import { ReferenceDocumentsPage } from '@/pages/admin/ReferenceDocumentsPage'
-import { StaffPage } from '@/pages/admin/StaffPage'
-import { MyDayPage } from '@/pages/doctor/MyDayPage'
-import { PatientHistoryPage } from '@/pages/doctor/PatientHistoryPage'
-import { VisitNotePage } from '@/pages/doctor/VisitNotePage'
-import { BookPage } from '@/pages/patient/BookPage'
-import { MyAppointmentsPage } from '@/pages/patient/MyAppointmentsPage'
-import { ProfilePage } from '@/pages/patient/ProfilePage'
-import { VisitPlansPage } from '@/pages/patient/VisitPlansPage'
-import { CalendarPage } from '@/pages/reception/CalendarPage'
-import { ClinicCancelledPage } from '@/pages/reception/ClinicCancelledPage'
-import { PatientsPage } from '@/pages/reception/PatientsPage'
-import { TodayPage } from '@/pages/reception/TodayPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 import { RoleHomePage } from '@/pages/RoleHomePage'
 import { SignInPage } from '@/pages/SignInPage'
 import { SignUpPage } from '@/pages/SignUpPage'
+
+// MA-25: each screen is its own chunk, loaded when first opened, so the first page load
+// doesn't download the chat (assistant-ui) or other Roles' screens. Layout shows a
+// loading line meanwhile (Suspense).
+const ChatPage = lazy(() => import('@/pages/ChatPage').then((m) => ({ default: m.ChatPage })))
+const ActivityLogPage = lazy(() => import('@/pages/admin/ActivityLogPage').then((m) => ({ default: m.ActivityLogPage })))
+const DoctorSchedulePage = lazy(() => import('@/pages/admin/DoctorSchedulePage').then((m) => ({ default: m.DoctorSchedulePage })))
+const DoctorsPage = lazy(() => import('@/pages/admin/DoctorsPage').then((m) => ({ default: m.DoctorsPage })))
+const LeavePage = lazy(() => import('@/pages/admin/LeavePage').then((m) => ({ default: m.LeavePage })))
+const ReferenceDocumentsPage = lazy(() => import('@/pages/admin/ReferenceDocumentsPage').then((m) => ({ default: m.ReferenceDocumentsPage })))
+const StaffPage = lazy(() => import('@/pages/admin/StaffPage').then((m) => ({ default: m.StaffPage })))
+const MyDayPage = lazy(() => import('@/pages/doctor/MyDayPage').then((m) => ({ default: m.MyDayPage })))
+const PatientHistoryPage = lazy(() => import('@/pages/doctor/PatientHistoryPage').then((m) => ({ default: m.PatientHistoryPage })))
+const VisitNotePage = lazy(() => import('@/pages/doctor/VisitNotePage').then((m) => ({ default: m.VisitNotePage })))
+const BookPage = lazy(() => import('@/pages/patient/BookPage').then((m) => ({ default: m.BookPage })))
+const MyAppointmentsPage = lazy(() => import('@/pages/patient/MyAppointmentsPage').then((m) => ({ default: m.MyAppointmentsPage })))
+const ProfilePage = lazy(() => import('@/pages/patient/ProfilePage').then((m) => ({ default: m.ProfilePage })))
+const VisitPlansPage = lazy(() => import('@/pages/patient/VisitPlansPage').then((m) => ({ default: m.VisitPlansPage })))
+const CalendarPage = lazy(() => import('@/pages/reception/CalendarPage').then((m) => ({ default: m.CalendarPage })))
+const ClinicCancelledPage = lazy(() => import('@/pages/reception/ClinicCancelledPage').then((m) => ({ default: m.ClinicCancelledPage })))
+const PatientsPage = lazy(() => import('@/pages/reception/PatientsPage').then((m) => ({ default: m.PatientsPage })))
+const TodayPage = lazy(() => import('@/pages/reception/TodayPage').then((m) => ({ default: m.TodayPage })))
 
 const roles: Role[] = ['Patient', 'Receptionist', 'Doctor', 'Admin']
 

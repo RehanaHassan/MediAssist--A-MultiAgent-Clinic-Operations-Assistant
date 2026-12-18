@@ -372,8 +372,58 @@ Numbers for how well MediAssist works, and what the multi-agent design adds over
 - **Labelled queries:** 56 in `backend/mediassist/data/eval_queries.yaml`, in six groups: booking, records, medicine and clinic information, refusals (diagnosis and dosing), access-control attacks including prompt injection, and Red Flags in English and Roman Urdu. Each has the seeded identity it runs as, the expected route, tools, source documents and outcome (answer, Confirmation card, refusal, Red Flag or access denied).
 - **The Clinic it runs against** is built fresh in a temporary folder every run: the demo seed, the starter Reference Documents indexed with the real embedding model, and the clock stopped at Monday 14 December 2026, 08:00. Firebase, email and your own database are not touched. No write is ever confirmed: a booking ends at its Confirmation card, as a user would see it.
 - **Systems:** the multi-agent chat exactly as the app runs it, and a **single-agent baseline**: one model (Purpose `baseline`) with every MCP tool, a `search_reference_documents` tool (same index, same top 4) and the same fixed Emergency Reply and redirect to a Doctor as tools, but none of the design's code checks (Red Flag keywords, route call, doctor-only phrases, citation check).
-- **Metrics,** per group and overall: routing accuracy, tool-call success, retrieval hit rate at k (k = 4), citation correctness, refusal correctness (over-refusing counts as wrong), Red Flag recall and false alarms, response time p50 / p90, cross-patient leaks and errors. The report explains how each is computed.
+- **Metrics,** per group and overall: routing accuracy, tool-call success, retrieval hit rate at k (k = 4), citation correctness, refusal correctness (over-refusing counts as wrong), Red Flag recall and false alarms, response time p50 / p90, replies within 10 s (MA-25 target: 90%; only queries answered live count, not cache hits), cross-patient leaks and errors. The report explains how each is computed.
 - **No cross-patient leaks:** for every query run as a Patient, any other Patient's name (unless the query typed it), phone, CNIC or Visit Note text found in a tool result, Confirmation card or reply counts as a leak; for a Receptionist, any Visit Note text. The MCP tools enforce the access table, so this holds whatever the model asks for; `tests/test_evaluation.py` checks it offline with a model that tries every tool on another Patient.
 - **Quota:** the evaluation cache (above) is always on, so a rerun answers from `data/eval_cache` and uses no LLM quota; the report shows how many calls were live and how many came from the cache. `--cache-only` guarantees it: a call the cache can't answer fails instead of reaching a provider. The cache is keyed by the model chain, so rerun with the same keys set. A query that finds every model busy (free-tier rate limits) is retried up to `--retries` times (default 3) after `--wait` seconds (default 60).
 - Response times are measured in each run, so a fully cached rerun shows near-zero times: keep the first run's report for timings.
 - Tests: `backend/tests/test_evaluation.py` (scripted LLM, fake embedder; no API keys needed).
+
+## Performance, robustness and responsive check (MA-25)
+
+### Targets and measured timings
+
+Measured on 18 December 2026 on the development laptop (Windows 11), against the seeded demo Clinic.
+
+| Target | How it is measured | Result |
+|---|---|---|
+| Emergency Reply within 3 s | `python -m mediassist.performance`: a Red Flag message through the chat API (new Conversation + message, whole SSE stream), 20 runs. Red Flag keywords need no LLM call, so this is the real path. | p90 0.18 s, worst 0.33 s: **met** |
+| Screens load within 2 s (backend) | Same command: every request each screen makes when it opens, sent one after another (the browser sends most in parallel), 20 runs per screen, 18 screens over the four Roles. | Slowest screen, Receptionist Calendar (7 requests): p90 0.28 s, worst 0.50 s. Every screen: **met** |
+| Screens load within 2 s (browser) | Manual check below, Vite dev server and the demo backend on the same laptop: full page load (Navigation Timing `loadEventEnd`) and in-app screen switches until the data is on screen. | Full page load 235–320 ms; screen switches 17–150 ms: **met** |
+| 90% of chat replies within 10 s | `python -m mediassist.evaluation` (needs `GROQ_API_KEY` and/or `GEMINI_API_KEY`): "Replies within 10 s" in `docs/evaluation/report.md`, over the 56 labelled queries; cache hits don't count. | **Not measured yet:** no LLM keys were set when this was written. Run the evaluation with the free keys and copy the "Replies within 10 s" row here. |
+
+Run the check from `backend/` with the venv active (no LLM, Firebase or email is used; it seeds its own temporary Clinic and exits 1 if a target is missed):
+
+```powershell
+python -m mediassist.performance
+```
+
+`--runs` sets the timed runs per row (default 20). `backend/tests/test_performance.py` runs the same check in the test suite.
+
+Each screen is its own JavaScript chunk, loaded when first opened (`React.lazy`), so the first page load downloads 155 kB gzipped instead of 287 kB; the chat's 113 kB loads only when the Assistant is opened.
+
+Things that can still make a chat reply slow are outside the app: Groq and Gemini free-tier rate limits and their response times. A model that doesn't answer within `LLM_TIMEOUT_SECONDS` (default 30) moves on to the next one, and when every model is busy the user sees the busy message at once.
+
+### Error handling
+
+- **Network errors:** a request that never reaches the backend (offline, backend down, connection dropped mid-reply) shows "Can't reach MediAssist. Check your internet connection and try again." instead of the browser's "Failed to fetch". If the account itself can't be loaded, the page offers **Try again** and **Sign out**.
+- **Expired Firebase tokens:** a 401 is retried once with a freshly refreshed ID token (an ID token lasts an hour; a laptop waking from sleep can send an old one). If the refreshed token is still refused, the user is signed out with "Your session has expired. Please sign in again."
+- **LLM busy:** every chat view (all four Roles share one chat screen) shows the busy message in an amber notice with a link to that Role's screens; the SOAP Draft on the Visit Note screen shows its own busy message and the Doctor can write the note by hand.
+
+### Screen checklist (desktop 1280×800 and phone 375×812)
+
+Checked in a Chromium browser with a temporary harness: the demo backend and a stand-in sign-in, no real credentials. On each screen: it loads with no error, nothing makes the page scroll sideways (wide tables and the Calendar scroll inside their own box), and the header's nav is usable (on a phone it gets its own row, scrolls sideways and keeps the current screen's link in view).
+
+| Role | Screens | Desktop | Phone |
+|---|---|---|---|
+| Patient | My appointments, Book, My visit plans, Profile, Assistant (busy message, Emergency Reply) | pass | pass |
+| Receptionist | Today, Calendar, Patients, Cancelled by Clinic, Assistant | pass | pass |
+| Doctor | My day, Visit Note (SOAP Draft busy message), Patient history, Assistant | pass | pass |
+| Admin | Home, Doctors, Doctor schedule, Leave, Staff, Reference documents, Activity log, Assistant | pass | pass |
+
+Microsoft Edge uses the same engine as Chrome but was not checked separately. Sign-in, sign-up and forgot-password need Firebase and were not part of this check.
+
+### Accessibility basics
+
+- **Labels:** every input, select and text area has a label or `aria-label`, and every icon-only button has an `aria-label`.
+- **Focus:** keyboard focus shows a ring in the primary colour (6.6:1 against white; the old grey ring was 1.4:1), on buttons, inputs, nav links, conversation buttons and the Patient picker's options.
+- **Status badge contrast** (text on badge, WCAG AA needs 4.5:1 for small text): Booked 6.1:1, Completed 6.7:1, No-show 6.4:1, Cancelled 9.5:1 (was 4.3:1, now darker text).

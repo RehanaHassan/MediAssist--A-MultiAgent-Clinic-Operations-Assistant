@@ -97,7 +97,7 @@ export function PatientPicker({ selected, onSelect, allowWalkIn = true }: Props)
               <button
                 type="button"
                 onClick={() => onSelect(patient)}
-                className="w-full px-3 py-2 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                className="w-full px-3 py-2 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 <PatientLine patient={patient} />
               </button>

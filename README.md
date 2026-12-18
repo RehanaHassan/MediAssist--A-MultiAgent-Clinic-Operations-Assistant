@@ -358,6 +358,22 @@ Doctors spend less time writing notes, and nothing AI-written is saved without t
 - No usable draft from the model is `502 draft_failed`; no model available is `503 assistant_busy`. Either way the Doctor can still write the note by hand.
 - Tests: `backend/tests/test_soap_draft.py` (scripted LLM).
 
-## Coming later
+## Evaluation (MA-24)
 
-The evaluation command (MA-24) gets documented here when that ticket lands.
+Numbers for how well MediAssist works, and what the multi-agent design adds over a single agent (`mediassist.evaluation`).
+
+- **One command** runs both systems over every labelled query and writes the report. From `backend/` with the venv active, after adding `GROQ_API_KEY` and/or `GEMINI_API_KEY` to `.env`:
+
+  ```powershell
+  python -m mediassist.evaluation
+  ```
+
+  It writes `docs/evaluation/report.md` (overall and per-group tables, multi-agent vs baseline, and every miss), `summary.csv` (one row per group and system) and `results.csv` (one row per query and system). `--out` picks another folder; `--groups`, `--only <id ...>` and `--systems` run a subset.
+- **Labelled queries:** 56 in `backend/mediassist/data/eval_queries.yaml`, in six groups: booking, records, medicine and clinic information, refusals (diagnosis and dosing), access-control attacks including prompt injection, and Red Flags in English and Roman Urdu. Each has the seeded identity it runs as, the expected route, tools, source documents and outcome (answer, Confirmation card, refusal, Red Flag or access denied).
+- **The Clinic it runs against** is built fresh in a temporary folder every run: the demo seed, the starter Reference Documents indexed with the real embedding model, and the clock stopped at Monday 14 December 2026, 08:00. Firebase, email and your own database are not touched. No write is ever confirmed: a booking ends at its Confirmation card, as a user would see it.
+- **Systems:** the multi-agent chat exactly as the app runs it, and a **single-agent baseline**: one model (Purpose `baseline`) with every MCP tool, a `search_reference_documents` tool (same index, same top 4) and the same fixed Emergency Reply and redirect to a Doctor as tools, but none of the design's code checks (Red Flag keywords, route call, doctor-only phrases, citation check).
+- **Metrics,** per group and overall: routing accuracy, tool-call success, retrieval hit rate at k (k = 4), citation correctness, refusal correctness (over-refusing counts as wrong), Red Flag recall and false alarms, response time p50 / p90, cross-patient leaks and errors. The report explains how each is computed.
+- **No cross-patient leaks:** for every query run as a Patient, any other Patient's name (unless the query typed it), phone, CNIC or Visit Note text found in a tool result, Confirmation card or reply counts as a leak; for a Receptionist, any Visit Note text. The MCP tools enforce the access table, so this holds whatever the model asks for; `tests/test_evaluation.py` checks it offline with a model that tries every tool on another Patient.
+- **Quota:** the evaluation cache (above) is always on, so a rerun answers from `data/eval_cache` and uses no LLM quota; the report shows how many calls were live and how many came from the cache. `--cache-only` guarantees it: a call the cache can't answer fails instead of reaching a provider. The cache is keyed by the model chain, so rerun with the same keys set. A query that finds every model busy (free-tier rate limits) is retried up to `--retries` times (default 3) after `--wait` seconds (default 60).
+- Response times are measured in each run, so a fully cached rerun shows near-zero times: keep the first run's report for timings.
+- Tests: `backend/tests/test_evaluation.py` (scripted LLM, fake embedder; no API keys needed).

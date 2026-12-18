@@ -15,19 +15,22 @@ changes nothing.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any
 
 from langchain_core.tools import BaseTool, ToolException
 
 from mediassist import dates
+from mediassist.appointments import NotBooked, SlotNotPassed, SlotStarted
 from mediassist.chat import ChatAgent, ChatContext
 from mediassist.coordinator import Language
 from mediassist.llm import Purpose
 from mediassist.mcp_servers import appointments_server_for, patient_records_server_for
 from mediassist.mcp_tools import MCPToolbox, confirmed_tools
-from mediassist.models import Role
+from mediassist.models import AppointmentStatus, Role
+from mediassist.slots import SLOT_LENGTH
+from mediassist.validation import check_age, clean_name, normalize_cnic, normalize_phone
 
 NAME = "appointments"
 LABEL = "Appointments and Records"
@@ -82,7 +85,9 @@ ROMAN_URDU_REFUSALS = """When a tool refuses, use these wordings:
 slot_taken: "Yeh waqt pehle se book hai."; slot_in_past: "Yeh waqt guzar chuka hai.";
 slot_too_far_ahead: "Appointment sirf 14 din aage tak book ho sakti hai.";
 same_doctor_same_day: "Us din isi Doctor ke saath aap ki Appointment pehle se hai.";
-doctor_on_leave: "Doctor us din chutti par hain."; outside_schedule: "Doctor us waqt nahi baithte."."""
+doctor_on_leave: "Doctor us din chutti par hain."; outside_schedule: "Doctor us waqt nahi baithte.".
+When a change is done, still reply in Roman Urdu, even though the tool result is in English:
+"Appointment book ho gayi: Dr. Sara Khan, Monday 21 December, 10:00 baje."."""
 
 ROLE_NOTES: dict[Role, str] = {
     Role.PATIENT: (
@@ -126,7 +131,12 @@ def tools(context: ChatContext) -> list[BaseTool]:
         patient_records_server_for(context.app, context.caller),
     ]
     exclude = OTHER_AGENTS_TOOLS | (NOT_FOR_DOCTORS if context.caller.role is Role.DOCTOR else frozenset())
-    return confirmed_tools(MCPToolbox.discover(servers, exclude=exclude), confirmation_card)
+    clock = context.app.state.clock
+
+    def card(tool: str, args: Mapping[str, Any], toolbox: MCPToolbox) -> dict[str, Any]:
+        return confirmation_card(tool, args, toolbox, now=clock.now)
+
+    return confirmed_tools(MCPToolbox.discover(servers, exclude=exclude), card)
 
 
 # --- Confirmation cards ---------------------------------------------------------------
@@ -156,6 +166,40 @@ def _when(moment: datetime) -> dict[str, str]:
     return {"date": moment.date().isoformat(), "weekday": moment.strftime("%A"), "time": moment.strftime("%H:%M")}
 
 
+WALK_IN_TOOL = "register_walk_in_patient"
+
+
+def _walk_in_card(args: Mapping[str, Any]) -> dict[str, Any]:
+    """The Walk-in's details as the Receptionist would read them, checked with the
+    server's own rules so a mistyped number is refused before the card, not after."""
+    try:
+        phone = normalize_phone(str(args.get("phone", "")))
+        details = {
+            "Name": clean_name(str(args.get("name", ""))),
+            "Mobile number": f"{phone[:4]} {phone[4:]}",
+            "Age": str(check_age(int(args.get("age", -1)))),
+            "Gender": str(args.get("gender", "")),
+        }
+        if cnic := str(args.get("cnic") or "").strip():
+            details["CNIC"] = normalize_cnic(cnic)
+    except (TypeError, ValueError) as error:
+        raise _refuse("invalid_arguments", str(error)) from None
+    return {"action": "register_walk_in", "tool": WALK_IN_TOOL, "details": details}
+
+
+def _check_changeable(action: str, status: str, slot_start: datetime, now: datetime | None) -> None:
+    """The server's own rules for changing an Appointment (AppointmentService)."""
+    if status != AppointmentStatus.BOOKED.value:
+        raise _refuse(NotBooked.code, NotBooked.message)
+    if now is None:
+        return
+    if action == "no_show":
+        if slot_start + SLOT_LENGTH > now:
+            raise _refuse(SlotNotPassed.code, SlotNotPassed.message)
+    elif slot_start <= now:
+        raise _refuse(SlotStarted.code, SlotStarted.message)
+
+
 def _int(args: Mapping[str, Any], key: str) -> int:
     try:
         return int(args[key])
@@ -163,12 +207,23 @@ def _int(args: Mapping[str, Any], key: str) -> int:
         raise _refuse("invalid_arguments", f"{key} is required.") from None
 
 
-def confirmation_card(tool: str, args: Mapping[str, Any], toolbox: MCPToolbox) -> dict[str, Any]:
+def confirmation_card(
+    tool: str,
+    args: Mapping[str, Any],
+    toolbox: MCPToolbox,
+    *,
+    now: Callable[[], datetime] | None = None,
+) -> dict[str, Any]:
     """What the user confirms: action, Doctor, date and time (and Patient for staff).
 
     Names come from the caller's own MCP read tools, so a card never shows what the
     caller may not see: a Patient naming another Patient's Appointment is refused by the
-    tool (ToolException) and gets no card."""
+    tool (ToolException) and gets no card. A change the server would refuse on Confirm
+    (not Booked; a Slot that has started; a No-show before the Slot has passed) is
+    refused here too, with the server's code, so no card is confirmed in vain. `now` is
+    the clinic clock; without it only the status is checked."""
+    if tool == WALK_IN_TOOL:
+        return _walk_in_card(args)
     action = ACTIONS.get(tool)
     if action is None:  # a write this module doesn't know: show its arguments
         return {"action": tool, "tool": tool, "details": {k: str(v) for k, v in args.items()}}
@@ -185,6 +240,7 @@ def confirmation_card(tool: str, args: Mapping[str, Any], toolbox: MCPToolbox) -
     appointment = toolbox.call("get_appointment", {"appointment_id": _int(args, "appointment_id")})
     card |= {"appointment_id": appointment["id"], "doctor": appointment["doctor_name"], "specialty": appointment["specialty"]}
     current = datetime.fromisoformat(appointment["slot_start"])
+    _check_changeable(action, appointment["status"], current, now() if now else None)
     if action == "reschedule":
         card |= {**_when(_moment(args, "new_slot_start")), "from": _when(current)}
     else:

@@ -61,6 +61,7 @@ export function TodayPage() {
     const { kind, appointment } = action
     setBusy(true)
     setError(null)
+    setNotice(null)
     try {
       await api.post<Appointment>(`/appointments/${appointment.id}/${kind}`)
       setNotice(

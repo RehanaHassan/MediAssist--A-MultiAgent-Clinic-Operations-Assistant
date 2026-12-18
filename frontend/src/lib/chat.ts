@@ -37,7 +37,7 @@ export type CardTime = { date: string; weekday: string; time: string }
 /** A change waiting for Confirm or Cancel. Nothing changes until Confirm. */
 export type ConfirmationCard = Partial<CardTime> & {
   interrupt_id: string
-  action: string // book, reschedule, cancel, no_show, visit_note, or another tool's name
+  action: string // book, reschedule, cancel, no_show, register_walk_in, visit_note, or another tool's name
   tool?: string
   language?: 'english' | 'roman_urdu'
   doctor?: string

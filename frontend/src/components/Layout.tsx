@@ -74,7 +74,7 @@ export function Layout() {
           </nav>
           {me && (
             <div className="ml-auto flex items-center gap-3 sm:ml-0">
-              <span className="hidden text-sm text-muted-foreground sm:inline">
+              <span className="hidden text-sm text-muted-foreground lg:inline">
                 {me.name || me.email} · {me.role}
               </span>
               <Button variant="outline" size="sm" onClick={() => void signOut()}>

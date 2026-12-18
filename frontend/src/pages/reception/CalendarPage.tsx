@@ -153,7 +153,15 @@ export function CalendarPage() {
     setPicked(mode.kind === 'book' ? mode.patient : null)
     setTarget({ doctor, slot })
   }
-  const closeDialog = useCallback(() => setTarget(null), [])
+  const closeDialog = useCallback(() => {
+    setError(null)
+    setTarget(null)
+  }, [])
+  // A refusal was about the Patient picked before; it is stale once the pick changes.
+  const pickPatient = (patient: Patient | null) => {
+    setError(null)
+    setPicked(patient)
+  }
 
   const patientFor = mode.kind === 'rebook' ? mode.patient : picked
   const confirm = async () => {
@@ -331,7 +339,7 @@ export function CalendarPage() {
             {mode.kind === 'book' && (
               <div className="space-y-2 pt-1">
                 <p className="font-medium">Patient</p>
-                <PatientPicker selected={picked} onSelect={setPicked} />
+                <PatientPicker selected={picked} onSelect={pickPatient} />
               </div>
             )}
             <FormError message={error} />

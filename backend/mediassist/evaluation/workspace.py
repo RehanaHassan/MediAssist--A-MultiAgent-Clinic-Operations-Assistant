@@ -135,10 +135,12 @@ def open_workspace(
     embedder: Embedder | None = None,
     *,
     directory: Path | None = None,
+    token_verifier: Any = None,
 ) -> Iterator[Workspace]:
     """A freshly seeded Clinic in a temporary folder (or `directory`, for tests), with
     the starter Reference Documents indexed. `embedder` defaults to the real
-    multilingual-e5-small model."""
+    multilingual-e5-small model. `token_verifier` lets HTTP requests in (the
+    performance check, MA-25); by default the app accepts none."""
     from mediassist.main import create_app  # here: main imports every agent
 
     with tempfile.TemporaryDirectory(prefix="mediassist-eval-", ignore_cleanup_errors=True) as temporary:
@@ -159,7 +161,7 @@ def open_workspace(
             embedder = E5Embedder()
         app = create_app(
             workspace_settings,
-            token_verifier=_NoTokens(),
+            token_verifier=token_verifier or _NoTokens(),
             mailer=UnconfiguredMailer(),
             accounts=_NoAccounts(),
             llm=llm,

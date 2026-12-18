@@ -21,11 +21,15 @@ import {
   X,
 } from 'lucide-react'
 
+import { Link } from 'react-router'
+
+import { useAuth } from '@/auth/AuthProvider'
+import { roleHome } from '@/auth/roles'
 import { FormError } from '@/components/AuthLayout'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { errorMessage } from '@/lib/api'
+import { NetworkError, errorCode, errorMessage } from '@/lib/api'
 import {
   answerCard,
   getConversation,
@@ -183,7 +187,10 @@ export function ChatPage() {
       if (!controller.signal.aborted) {
         update((item) => ({
           ...item,
-          error: { code: 'failed', message: errorMessage(failure) ?? 'The message could not be sent. Try again.' },
+          error: {
+            code: errorCode(failure) ?? (failure instanceof NetworkError ? 'network' : 'failed'),
+            message: errorMessage(failure) ?? 'The message could not be sent. Try again.',
+          },
         }))
       }
     } finally {
@@ -324,7 +331,7 @@ export function ChatPage() {
                 placeholder="Type a message…"
                 aria-label="Message"
                 maxLength={2000}
-                className="max-h-40 min-h-9 flex-1 resize-none rounded-md border bg-background px-3 py-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                className="max-h-40 min-h-9 flex-1 resize-none rounded-md border bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
               />
               <ComposerPrimitive.Send asChild>
                 <Button size="icon" aria-label="Send">
@@ -406,10 +413,27 @@ function Bubble({
           className="flex gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
         >
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-          {item.error.message}
+          <span>
+            {item.error.message}
+            {item.error.code === 'assistant_busy' && <BusyLink />}
+          </span>
         </p>
       )}
     </div>
+  )
+}
+
+/** MA-25: when every model is busy, the way to the screens that do the same without chat. */
+function BusyLink() {
+  const { state } = useAuth()
+  if (state.status !== 'signedIn') return null
+  return (
+    <>
+      {' '}
+      <Link to={roleHome[state.me.role]} className="font-medium underline underline-offset-2">
+        Open your screens
+      </Link>
+    </>
   )
 }
 

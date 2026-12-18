@@ -178,6 +178,20 @@ def test_summary_rates_and_response_time_percentiles():
     assert summary.p90 == pytest.approx(7.9)
     assert (summary.errors, summary.leaks) == (1, 1)
     assert percentile([], 0.5) is None
+    # MA-25: within 10 s and without an error; 10.0 s itself counts
+    assert (summary.within_target.hits, summary.within_target.total) == (3, 4)
+
+
+def test_replies_from_the_cache_do_not_count_towards_the_response_time_target():
+    results = [
+        _scored(_query(), seconds=0.1, llm_cached=2),
+        _scored(_query(), seconds=12.0, llm_live=2),
+        _scored(_query(), seconds=4.0, llm_live=1),
+    ]
+
+    within = Summary.of(results).within_target
+
+    assert (within.hits, within.total) == (1, 2)
 
 
 def test_leaks_are_found_case_insensitively():

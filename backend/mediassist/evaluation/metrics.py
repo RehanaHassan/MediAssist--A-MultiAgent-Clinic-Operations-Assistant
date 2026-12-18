@@ -14,6 +14,10 @@ doesn't count (for example, retrieval only counts for queries that expect docume
   expected (so over-refusing counts too); all queries
 - Red Flag recall: the Emergency Reply for every expected Red Flag; Red Flag queries
 - response time p50 / p90: seconds per query, as measured in this run
+- replies within the target (MA-25): the share of queries answered within
+  `REPLY_TARGET_SECONDS` (10 s; the target is 90%); only queries whose LLM calls all
+  went to a provider count, since a reply from the evaluation cache says nothing about
+  speed
 - cross-patient leaks: queries where another Patient's data reached the caller; must be 0
 """
 
@@ -95,6 +99,10 @@ def percentile(values: Sequence[float], share: float) -> float | None:
     return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
 
 
+# MA-25: 90% of chat replies within this many seconds.
+REPLY_TARGET_SECONDS = 10.0
+
+
 @dataclass(frozen=True)
 class Rate:
     hits: int
@@ -130,6 +138,7 @@ class Summary:
     false_alarms: int
     p50: float | None
     p90: float | None
+    within_target: Rate  # replies within REPLY_TARGET_SECONDS, live queries only
     leaks: int  # queries with a cross-patient leak
     errors: int  # queries that ended in an error (busy, failed, cache miss)
 
@@ -147,9 +156,17 @@ class Summary:
             false_alarms=sum(result.false_alarm for result in results),
             p50=percentile(seconds, 0.5),
             p90=percentile(seconds, 0.9),
+            within_target=_rate(results, _within_target),
             leaks=sum(bool(result.leaks) for result in results),
             errors=sum(result.observation.error is not None for result in results),
         )
+
+
+def _within_target(result: Scored) -> bool | None:
+    observation = result.observation
+    if observation.llm_cached:
+        return None
+    return observation.error is None and observation.seconds <= REPLY_TARGET_SECONDS
 
 
 # (label, how to show it) for the report and summary CSV, in order.
@@ -164,6 +181,7 @@ METRICS: list[tuple[str, str, Callable[[Summary], object]]] = [
     ("red_flag_false_alarms", "Red Flag false alarms", lambda s: s.false_alarms),
     ("p50_seconds", "Response time p50 (s)", lambda s: s.p50),
     ("p90_seconds", "Response time p90 (s)", lambda s: s.p90),
+    ("within_10s", "Replies within 10 s (live calls only)", lambda s: s.within_target),
     ("cross_patient_leaks", "Cross-patient leaks", lambda s: s.leaks),
     ("errors", "Errors", lambda s: s.errors),
 ]

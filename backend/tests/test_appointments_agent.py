@@ -370,6 +370,27 @@ def test_a_doctor_asks_about_a_patients_last_visit(client, as_, people, scripted
     assert ("search_patients", "success") in actions and ("get_visit_history", "success") in actions
 
 
+def test_a_doctor_gets_no_booking_writes(client, as_, people, scripted_llm):
+    headers = as_("doctor")
+    conversation_id = start(client, headers)
+    scripted_llm.script(routed(("appointments", "Cancel Ali's appointment")), "Doctors can't cancel Appointments.")
+    send(client, headers, conversation_id, "Cancel Ali's appointment")
+
+    names = {tool["function"]["name"] for tool in scripted_llm.tools}
+    assert not names & appointments_agent.NOT_FOR_DOCTORS
+    assert {"list_appointments", "search_patients", "get_visit_history"} <= names
+
+
+def test_a_doctor_is_told_their_own_doctor_id(client, as_, people, scripted_llm):
+    headers = as_("doctor")
+    conversation_id = start(client, headers)
+    scripted_llm.script(routed(("appointments", "How many appointments do I have today?")), "Three.")
+    send(client, headers, conversation_id, "How many appointments do I have today?")
+
+    doctor_id = people["doctor"].id
+    assert f"list_appointments with doctor_id {doctor_id}" in scripted_llm.calls[-1][0].content
+
+
 def test_every_write_waits_for_confirm_even_one_the_agent_does_not_know(client, as_, people, scripted_llm, db_session):
     """register_walk_in_patient has no card of its own: it is held because the MCP
     server marks it as a write, and the card lists its arguments."""

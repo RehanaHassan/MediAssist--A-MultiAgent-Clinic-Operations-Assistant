@@ -89,7 +89,7 @@ How you work:
   saved until they approve, so don't ask "shall I save it?" first.
 - When the tool result says it was saved, say briefly that the Visit Note is saved and the
   Appointment is Completed. If it says the Doctor cancelled, say that nothing was saved.
-- If a tool refuses, explain its message simply.
+- If a tool refuses, explain its message simply. Never show ids: name the Patient, date and time.
 
 {SOAP_RULES}"""
 

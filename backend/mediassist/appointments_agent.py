@@ -23,6 +23,7 @@ from langchain_core.tools import BaseTool, ToolException
 
 from mediassist import dates
 from mediassist.chat import ChatAgent, ChatContext
+from mediassist.coordinator import Language
 from mediassist.llm import Purpose
 from mediassist.mcp_servers import appointments_server_for, patient_records_server_for
 from mediassist.mcp_tools import MCPToolbox, confirmed_tools
@@ -36,7 +37,8 @@ LABEL = "Appointments and Records"
 OTHER_AGENTS_TOOLS = frozenset({"add_visit_note"})
 
 DESCRIPTION = (
-    "booking, rescheduling or cancelling Appointments, free Slots and Doctors' availability, "
+    "booking, rescheduling or cancelling Appointments, the clinic's Doctors and their specialties, "
+    "free Slots and Doctors' availability, "
     "the user's Appointments, marking No-shows, Patient records and past visits (visit history)"
 )
 
@@ -44,7 +46,8 @@ PROMPT = """You are the Appointments and Records assistant of the clinic. You ac
 
 What you do:
 - Book, reschedule and cancel Appointments; Receptionists also mark No-shows.
-- Say when Doctors are free (check_slots) and list Appointments (list_appointments).
+- Say which Doctors the clinic has and their specialties (list_doctors), when Doctors are free
+  (check_slots), and list Appointments (list_appointments).
 - For Doctors: a Patient's past visits (search_patients, then get_visit_history).
 
 How you work:
@@ -57,16 +60,22 @@ How you work:
 - To make a change, call the tool straight away (book_appointment, reschedule_appointment,
   cancel_appointment, mark_no_show). Do not ask "shall I book it?" first: the user sees a
   Confirmation card with Confirm and Cancel buttons, and nothing changes until they click Confirm.
+- When a change is done, say so in one short sentence. Do not mention the card again.
 - If a tool result says the user cancelled, say briefly that nothing was changed.
-- If a tool refuses, explain its message simply in the user's language and suggest what to do next
-  (for example other free times). In Roman Urdu:
-  slot_taken: "Yeh waqt pehle se book hai."; slot_in_past: "Yeh waqt guzar chuka hai.";
-  slot_too_far_ahead: "Appointment sirf 14 din aage tak book ho sakti hai.";
-  same_doctor_same_day: "Us din isi Doctor ke saath aap ki Appointment pehle se hai.";
-  doctor_on_leave: "Doctor us din chutti par hain."; outside_schedule: "Doctor us waqt nahi baithte.".
+- If a tool refuses, explain its message simply in the reply language and suggest what to do next
+  (for example other free times).
+- same_doctor_same_day means any other time with that Doctor that day is refused too: offer to
+  reschedule the Appointment they already have, or free times on another day.
 - Never make up Doctors, Slots, Appointments or visits: say only what your tools returned.
 - Never give medical advice; for symptoms or medicines, suggest seeing a Doctor.
 - Keep replies short. Write dates like "Friday 18 December" and times like 10:00."""
+
+# Set wordings for the booking rules, given to the model only when it replies in Roman Urdu.
+ROMAN_URDU_REFUSALS = """When a tool refuses, use these wordings:
+slot_taken: "Yeh waqt pehle se book hai."; slot_in_past: "Yeh waqt guzar chuka hai.";
+slot_too_far_ahead: "Appointment sirf 14 din aage tak book ho sakti hai.";
+same_doctor_same_day: "Us din isi Doctor ke saath aap ki Appointment pehle se hai.";
+doctor_on_leave: "Doctor us din chutti par hain."; outside_schedule: "Doctor us waqt nahi baithte."."""
 
 ROLE_NOTES: dict[Role, str] = {
     Role.PATIENT: (
@@ -179,4 +188,5 @@ AGENT = ChatAgent(
     purpose=Purpose.APPOINTMENTS,
     tools=tools,
     briefing=briefing,
+    language_notes={Language.ROMAN_URDU: ROMAN_URDU_REFUSALS},
 )

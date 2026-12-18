@@ -13,7 +13,7 @@ from langchain_core.tools import StructuredTool, ToolException
 from langgraph.types import interrupt
 from sqlalchemy import select
 
-from mediassist.chat import ChatAgent, ChatContext, emit
+from mediassist.chat import PLAIN_TEXT, ChatAgent, ChatContext, emit
 from mediassist.conversations import DEFAULT_TITLE, TITLE_LENGTH, title_from
 from mediassist.llm import BUSY_MESSAGE, LLMFactory, Purpose
 from mediassist.main import create_app
@@ -269,13 +269,36 @@ def test_hand_over_to_an_agent_and_its_tools(app, client, as_, people, scripted_
     # The coordinator was offered the agent; the agent got its own prompt and tools.
     assert "- appointments: Appointments and Records" in scripted_llm.calls[0][0].content
     assert {t["function"]["name"] for t in scripted_llm.tools} == {"check_slots", "refuse"}
-    assert scripted_llm.calls[1][0] == SystemMessage("You book appointments.\nReply in English.")
+    assert scripted_llm.calls[1][0] == SystemMessage(
+        f"You book appointments.\n{PLAIN_TEXT}\n"
+        "The user's latest message sets the reply language, whatever earlier messages used.\nReply in English."
+    )
     # Tool arguments and results never go to the browser.
     assert all("doctor_id" not in data and '"slots"' not in json.dumps(data) for _, data in sequence)
     # Only the user's message and the final reply are shown later.
     assert client.get(f"/conversations/{conversation_id}", headers=headers).json()["messages"] == [
         {"role": "user", "text": "Is Dr. Sara free?", "agent": None, "citations": []},
         {"role": "assistant", "text": "Dr. Sara Khan is free at 09:00.", "agent": "appointments", "citations": []},
+    ]
+
+
+def test_the_coordinator_sees_the_dialogue_without_the_agents_tool_calls(app, client, as_, scripted_llm):
+    app.state.chat_agents.append(lookup_agent([]))
+    headers = as_("patient")
+    conversation_id = start(client, headers)
+    scripted_llm.script(
+        routed(("appointments", "Is Dr. Sara free?")),
+        ScriptedLLM.tool_call("check_slots", doctor_id=1),
+        "Dr. Sara Khan is free at 09:00.",
+        "Glad to help.",  # the next turn: the coordinator answers itself
+    )
+    send(client, headers, conversation_id, "Is Dr. Sara free?")
+    send(client, headers, conversation_id, "Thanks")
+
+    assert [(type(m).__name__, m.content) for m in scripted_llm.calls[-1][1:]] == [
+        ("HumanMessage", "Is Dr. Sara free?"),
+        ("AIMessage", "Dr. Sara Khan is free at 09:00."),
+        ("HumanMessage", "Thanks"),
     ]
 
 

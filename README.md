@@ -374,7 +374,7 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 ## LLM fallback and evaluation cache
 
 - Every agent gets its chat model from one factory: `app.state.llm.get_chat_model(Purpose.COORDINATOR)` (`mediassist.llm`). It is a LangChain chat model, so `bind_tools`, `invoke`, `stream` and their async forms all work.
-- Fallback chain (ADR 0001): Groq `llama-3.3-70b-versatile`, then Groq `qwen/qwen3-32b`, then Gemini `gemini-2.5-flash`. The model names are settings (`GROQ_MAIN_MODEL`, `GROQ_BACKUP_MODEL`, `GEMINI_MODEL`).
+- Fallback chain (ADR 0001): Groq `openai/gpt-oss-120b`, then Groq `openai/gpt-oss-20b`, then Gemini `gemini-3.5-flash-lite`. Groq retired Llama 3.3 70B and Qwen3 32B, and Gemini 2.5 Flash is closed to new users, so these replaced them in December 2026. The model names are settings (`GROQ_MAIN_MODEL`, `GROQ_BACKUP_MODEL`, `GEMINI_MODEL`).
   - The next model is tried on a rate-limit, quota, timeout (`LLM_TIMEOUT_SECONDS`), connection or 5xx error, with no retries first. Any other error, such as a bad request or a wrong key, is a bug and is raised.
   - The user sees only the answer, never the fallback. Each fallback is logged with the model and error type, never the prompt.
 - Keys come only from `.env` (`GROQ_API_KEY`, `GEMINI_API_KEY`, both free). A provider without a key is left out of the chain.

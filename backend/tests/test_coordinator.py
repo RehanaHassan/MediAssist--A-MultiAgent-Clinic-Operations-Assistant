@@ -12,6 +12,7 @@ from langchain_core.tools import StructuredTool
 from mediassist.chat import ChatAgent, ChatContext
 from mediassist.coordinator import (
     Language,
+    clear_language,
     detect_language,
     doctor_redirect,
     emergency_reply,
@@ -156,6 +157,27 @@ def test_language_detection(message, language):
     assert detect_language(message) is language
 
 
+@pytest.mark.parametrize(
+    "message, language",
+    [
+        ("What did the doctor say at my last visit?", Language.ENGLISH),
+        ("Mera appointment kab hai?", Language.ROMAN_URDU),
+        ("Book with Dr. Sara kal and what are the clinic timings?", None),  # mixed: the model decides
+        ("Thanks", None),  # too short to tell
+    ],
+)
+def test_clear_language(message, language):
+    assert clear_language(message) is language
+
+
+def test_clear_words_overrule_the_models_language(client, as_, scripted_llm, agents):
+    headers = as_("patient")
+    conversation_id = start(client, headers)
+    scripted_llm.script(routed(("appointments", "When is my next appointment?"), language="roman_urdu"), "Tomorrow at 9.")
+    send(client, headers, conversation_id, "When is my next appointment?")
+    assert scripted_llm.calls[1][0].content.endswith("Reply in English.")
+
+
 def test_agents_are_told_the_users_language(client, as_, scripted_llm, agents):
     headers = as_("patient")
     conversation_id = start(client, headers)
@@ -180,12 +202,15 @@ def test_routing_to_the_clinical_information_agent(client, as_, scripted_llm, ag
     assert all(f"- {name}:" in offered for name in ("appointments", "clinical_info", "doctor", "coordinator"))
 
 
-@pytest.mark.parametrize("language", [Language.ENGLISH, Language.ROMAN_URDU])
-def test_diagnosis_questions_are_redirected_to_a_doctor(client, as_, scripted_llm, agents, language):
+@pytest.mark.parametrize(
+    "language, message",
+    [(Language.ENGLISH, "Should I take panadol?"), (Language.ROMAN_URDU, "Kya mujhe panadol leni chahiye?")],
+)
+def test_diagnosis_questions_are_redirected_to_a_doctor(client, as_, scripted_llm, agents, language, message):
     headers = as_("patient")
     conversation_id = start(client, headers)
-    scripted_llm.script(routed(("doctor", "Should I take panadol?"), language=language.value))
-    sequence = send(client, headers, conversation_id, "Should I take panadol?")
+    scripted_llm.script(routed(("doctor", message), language=language.value))
+    sequence = send(client, headers, conversation_id, message)
     assert sequence[-1] == ("final_text", {"agent": "coordinator", "text": doctor_redirect(language)})
     assert len(scripted_llm.calls) == 1  # the redirect is fixed text
 

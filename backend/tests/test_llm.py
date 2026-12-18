@@ -145,6 +145,35 @@ def test_bound_tools_reach_whichever_model_answers_and_tool_calls_come_back():
     assert [t["function"]["name"] for t in qwen.tools] == ["check_slots"]
 
 
+def test_tool_schemas_reach_the_model_without_string_formats():
+    from datetime import datetime
+
+    @tool
+    def book(doctor_id: int, slot_start: datetime) -> str:
+        """Book one Slot."""
+        return ""
+
+    llama, _, _ = chain([ScriptedLLM.tool_call("book", doctor_id=1, slot_start="2026-12-25T17:15")])
+    LLMFactory.from_models(llama).get_chat_model(Purpose.APPOINTMENTS).bind_tools([book]).invoke(PROMPT)
+
+    slot_start = llama.tools[0]["function"]["parameters"]["properties"]["slot_start"]
+    assert slot_start["type"] == "string" and "format" not in slot_start
+    assert '"format"' not in json.dumps(llama.tools)
+
+
+def test_a_refused_tool_call_falls_back_to_the_next_model():
+    refused = groq.APIError(
+        "Tool call validation failed: attempted to call tool 'book_appointment' which was not in request.tools",
+        request=_REQUEST,
+        body=None,
+    )
+    llama, qwen, gemini = chain([refused], ["Hello from Qwen"])
+
+    reply = LLMFactory.from_models(llama, qwen, gemini).get_chat_model(Purpose.COORDINATOR).invoke(PROMPT)
+
+    assert reply.content == "Hello from Qwen"
+
+
 # --- Which errors count as "unavailable" -----------------------------------------------
 
 _REQUEST = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
@@ -260,21 +289,27 @@ def _settings(tmp_path, **values):
     return Settings(_env_file=None, eval_cache_path=tmp_path / "cache", **values)
 
 
-def test_chain_from_settings_is_groq_llama_then_groq_qwen_then_gemini(tmp_path):
+def test_chain_from_settings_is_groq_main_then_groq_backup_then_gemini(tmp_path):
     factory = LLMFactory.from_settings(_settings(tmp_path, groq_api_key="gsk-test", gemini_api_key="gem-test"))
 
-    assert factory.labels == ["groq:llama-3.3-70b-versatile", "groq:qwen/qwen3-32b", "gemini:gemini-2.5-flash"]
+    assert factory.labels == ["groq:openai/gpt-oss-120b", "groq:openai/gpt-oss-20b", "gemini:gemini-3.5-flash-lite"]
     model = factory.get_chat_model(Purpose.COORDINATOR)
-    llama, qwen, gemini = model.models
-    assert (type(llama).__name__, llama.model_name, llama.max_retries) == ("ChatGroq", "llama-3.3-70b-versatile", 0)
-    assert (type(qwen).__name__, qwen.model_name, qwen.reasoning_format) == ("ChatGroq", "qwen/qwen3-32b", "hidden")
-    assert (type(gemini).__name__, gemini.model, gemini.max_retries) == ("ChatGoogleGenerativeAI", "gemini-2.5-flash", 0)
-    assert isinstance(llama.groq_api_key, SecretStr) and llama.groq_api_key.get_secret_value() == "gsk-test"
+    main, backup, gemini = model.models
+    assert (type(main).__name__, main.model_name, main.max_retries) == ("ChatGroq", "openai/gpt-oss-120b", 0)
+    assert (type(backup).__name__, backup.model_name, backup.reasoning_format) == ("ChatGroq", "openai/gpt-oss-20b", None)
+    assert (type(gemini).__name__, gemini.model, gemini.max_retries) == ("ChatGoogleGenerativeAI", "gemini-3.5-flash-lite", 0)
+    assert isinstance(main.groq_api_key, SecretStr) and main.groq_api_key.get_secret_value() == "gsk-test"
     assert factory.eval_cache is None
 
 
+def test_a_qwen3_model_hides_its_reasoning(tmp_path):
+    factory = LLMFactory.from_settings(_settings(tmp_path, groq_api_key="gsk-test", groq_backup_model="qwen/qwen3-32b"))
+
+    assert factory.get_chat_model(Purpose.COORDINATOR).models[1].reasoning_format == "hidden"
+
+
 def test_a_provider_without_a_key_is_left_out(tmp_path):
-    assert LLMFactory.from_settings(_settings(tmp_path, gemini_api_key="gem-test")).labels == ["gemini:gemini-2.5-flash"]
+    assert LLMFactory.from_settings(_settings(tmp_path, gemini_api_key="gem-test")).labels == ["gemini:gemini-3.5-flash-lite"]
     assert LLMFactory.from_settings(_settings(tmp_path, groq_api_key="")).labels == []
 
 

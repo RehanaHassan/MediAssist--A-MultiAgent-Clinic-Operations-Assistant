@@ -58,7 +58,7 @@ import logging
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -158,6 +158,9 @@ class ChatAgent:
     # Prompt lines built per turn from the caller and the user's latest message
     # (today's date, what "kal" means), added after `prompt`.
     briefing: Callable[[ChatContext, str], str] | None = None
+    # Prompt lines for one reply language only, such as set wordings in Roman Urdu: a
+    # model shown them while replying in English copies them anyway.
+    language_notes: Mapping[Language, str] = field(default_factory=dict)
     # Answers the part itself instead of the model-and-tools loop (MA-22). Its citations
     # are sent as `citation` events and kept with the reply.
     respond: Callable[[AgentRequest], AgentReply] | None = None
@@ -207,6 +210,7 @@ def coordinator_prompt(caller: Caller, clinic_name: str, today: str) -> str:
         f"You are MediAssist, the assistant of {clinic_name}. Today is {today} (clinic time).\n"
         f"You are talking to a {caller.role.value}.\n"
         "Reply in the language the user writes in (English or Roman Urdu), briefly and kindly.\n"
+        f"{PLAIN_TEXT}\n"
         "Never diagnose or give personal dosing advice; suggest seeing a Doctor instead.\n"
         "You can't look up or change appointments or records yourself.\n"
         f"For anything you can't do, point the user to their screens: {ROLE_SCREENS[caller.role]}."
@@ -222,9 +226,18 @@ def route_choices(agents: Sequence[ChatAgent]) -> list[tuple[str, str]]:
     ]
 
 
+# The chat shows a reply as plain text with its line breaks; only **bold** is drawn.
+PLAIN_TEXT = 'Write plain text for a chat bubble: no headings or tables; for a list, start each line with "- ".'
+
+
 def part_instructions(language: str, request: str | None) -> str:
-    """Added to an agent's prompt: the reply language, and for a Compound Request its part."""
-    lines = [f"\nReply in {decide.LANGUAGE_NAMES[Language(language)]}."]
+    """Added to an agent's prompt: the reply format and language, and for a Compound
+    Request its part."""
+    lines = [
+        f"\n{PLAIN_TEXT}",
+        "The user's latest message sets the reply language, whatever earlier messages used.",
+        f"Reply in {decide.LANGUAGE_NAMES[Language(language)]}.",
+    ]
     if request is not None:
         lines.append(
             "The user's latest message has more than one request; another agent handles the rest. "
@@ -306,7 +319,7 @@ class _Turn:
         model = self.llm.get_chat_model(Purpose.COORDINATOR).bind_tools([decide.route_tool(choices)])
         prompt = coordinator_prompt(self.context.caller, self.clinic_name, self.clock.today().isoformat())
         prompt += "\n" + decide.route_instructions(choices)
-        reply = self._ask(model, [SystemMessage(prompt), *state["messages"]], COORDINATOR)
+        reply = self._ask(model, [SystemMessage(prompt), *_dialogue(state["messages"])], COORDINATOR)
         call = next((c for c in reply.tool_calls if c["name"] == decide.ROUTE_TOOL), None)
         if call is None:  # the model answered without routing: that is the reply
             return Command(update={"messages": [_final(reply)]}, goto=END)
@@ -362,7 +375,8 @@ class _Turn:
         """The coordinator answers a part itself."""
         model = self.llm.get_chat_model(Purpose.COORDINATOR)
         prompt = coordinator_prompt(self.context.caller, self.clinic_name, self.clock.today().isoformat())
-        reply = self._ask(model, self._view(state, self._part_prompt(state, prompt)), COORDINATOR)
+        system, *history = self._view(state, self._part_prompt(state, prompt))
+        reply = self._ask(model, [system, *_dialogue(history)], COORDINATOR)
         return self._answered(state, reply)
 
     def _merge(self, state: ChatState) -> dict[str, Any]:
@@ -406,6 +420,8 @@ class _Turn:
             prompt = agent.prompt
             if agent.briefing is not None:
                 prompt += "\n" + agent.briefing(self.context, _latest_request(state))
+            if note := agent.language_notes.get(Language(state.get("language", Language.ENGLISH))):
+                prompt += "\n" + note
             reply = self._ask(model, self._view(state, self._part_prompt(state, prompt)), agent.name)
             if reply.tool_calls:
                 return Command(update={"messages": [reply]}, goto=agent.tools_node)
@@ -470,6 +486,18 @@ def _routing(route: Route, turn_start: int) -> dict[str, Any]:
         "part_start": turn_start,
         "citations": [],
     }
+
+
+def _dialogue(messages: Sequence[BaseMessage]) -> list[BaseMessage]:
+    """The Conversation as the user saw it: their messages and the replies, without the
+    agents' tool calls and results. The coordinator routes and answers from this alone;
+    a model shown another agent's tool calls tries to make them itself, and the
+    provider refuses a call to a tool it was not given."""
+    return [
+        m
+        for m in messages
+        if isinstance(m, HumanMessage) or (isinstance(m, AIMessage) and not m.tool_calls and text_of(m.content))
+    ]
 
 
 def _final(reply: AIMessage) -> AIMessage:

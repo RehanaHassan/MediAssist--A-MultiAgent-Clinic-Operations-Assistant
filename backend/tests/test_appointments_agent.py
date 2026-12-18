@@ -11,7 +11,7 @@ from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from sqlalchemy import select
 
 from mediassist import appointments_agent
-from mediassist.models import ActivityLogEntry, Appointment, AppointmentStatus, Role
+from mediassist.models import ActivityLogEntry, Appointment, AppointmentStatus, CancelledBy, Role
 from tests.factories import make_appointment, make_doctor, make_patient, make_user
 from tests.fakes import FixedClock, ScriptedLLM
 from tests.test_chat import events, routed, send, start
@@ -138,6 +138,7 @@ def test_the_prompt_resolves_relative_dates_in_clinic_time(client, as_, people, 
     assert "'subah 10 baje' = 10:00" in prompt.content
     assert "Leave patient_id out" in prompt.content
     assert "Appointment sirf 14 din aage tak book ho sakti hai." in prompt.content
+    assert "still reply in Roman Urdu" in prompt.content
     assert prompt.content.endswith("Reply in Roman Urdu (Urdu written in English letters).")
 
 
@@ -347,6 +348,49 @@ def test_a_patient_is_refused_another_patients_appointment_by_the_tool(client, a
     assert ("list_appointments", "refused: forbidden") in actions
 
 
+@pytest.mark.parametrize(
+    ("tool", "slot", "code"),
+    [
+        ("mark_no_show", datetime(2026, 12, 17, 9, 0), "slot_not_passed"),  # 09:00 today, now 08:00
+        ("cancel_appointment", datetime(2026, 12, 16, 9, 0), "slot_started"),
+        ("reschedule_appointment", datetime(2026, 12, 16, 9, 0), "slot_started"),
+    ],
+)
+def test_a_change_the_server_would_refuse_gets_no_card(client, as_, people, scripted_llm, db_session, tool, slot, code):
+    appointment = make_appointment(db_session, people["patient"], people["doctor"], slot)
+    db_session.commit()
+    headers = as_("receptionist")
+    conversation_id = start(client, headers)
+    args = {"appointment_id": appointment.id} | ({"new_slot_start": MON_930} if tool == "reschedule_appointment" else {})
+    scripted_llm.script(routed(("appointments", "Do it")), ScriptedLLM.tool_call(tool, **args), "That can't be done yet.")
+    sequence = send(client, headers, conversation_id, "Do it")
+
+    assert "confirmation_card" not in [event for event, _ in sequence]
+    (refusal,) = tool_messages(scripted_llm)
+    assert refusal.status == "error" and f'"{code}"' in refusal.content
+    db_session.expire_all()
+    assert db_session.get(Appointment, appointment.id).status == AppointmentStatus.BOOKED
+
+
+def test_a_change_to_an_appointment_that_is_not_booked_gets_no_card(client, as_, people, scripted_llm, db_session):
+    appointment = make_appointment(db_session, people["patient"], people["doctor"], datetime(2026, 12, 21, 9, 0))
+    appointment.status = AppointmentStatus.CANCELLED
+    appointment.cancelled_by = CancelledBy.PATIENT
+    db_session.commit()
+    headers = as_("receptionist")
+    conversation_id = start(client, headers)
+    scripted_llm.script(
+        routed(("appointments", "Cancel it")),
+        ScriptedLLM.tool_call("cancel_appointment", appointment_id=appointment.id),
+        "It is already cancelled.",
+    )
+    sequence = send(client, headers, conversation_id, "Cancel it")
+
+    assert "confirmation_card" not in [event for event, _ in sequence]
+    (refusal,) = tool_messages(scripted_llm)
+    assert '"not_booked"' in refusal.content
+
+
 # --- Doctors --------------------------------------------------------------------------
 
 
@@ -391,29 +435,44 @@ def test_a_doctor_is_told_their_own_doctor_id(client, as_, people, scripted_llm)
     assert f"list_appointments with doctor_id {doctor_id}" in scripted_llm.calls[-1][0].content
 
 
-def test_every_write_waits_for_confirm_even_one_the_agent_does_not_know(client, as_, people, scripted_llm, db_session):
-    """register_walk_in_patient has no card of its own: it is held because the MCP
-    server marks it as a write, and the card lists its arguments."""
+def walk_in_call(**args) -> AIMessage:
+    """ScriptedLLM.tool_call takes `name` for the tool, and this tool has a `name` argument."""
+    return AIMessage("", tool_calls=[{"name": "register_walk_in_patient", "args": args, "id": "call_walk_in"}])
+
+
+def test_a_write_the_agent_does_not_know_still_gets_a_card_of_its_arguments():
+    """Every MCP write is held for Confirm; one without a layout here lists its arguments."""
+    card = appointments_agent.confirmation_card("some_new_write", {"reason": "x", "count": 2}, toolbox=None)
+    assert card == {"action": "some_new_write", "tool": "some_new_write", "details": {"reason": "x", "count": "2"}}
+
+
+def test_registering_a_walk_in_waits_for_confirm_on_its_own_card(client, as_, people, scripted_llm, db_session):
     headers = as_("receptionist")
     conversation_id = start(client, headers)
     scripted_llm.script(
         routed(("appointments", "Register Bilal")),
-        AIMessage(
-            "",
-            tool_calls=[
-                {
-                    "name": "register_walk_in_patient",
-                    "args": {"name": "Bilal Ahmed", "phone": "03111234567", "age": 40, "gender": "Male"},
-                    "id": "call_walk_in",
-                }
-            ],
-        ),
+        walk_in_call(name="Bilal  Ahmed", phone="+92 311 1234567", age=40, gender="Male"),
     )
     card = card_of(send(client, headers, conversation_id, "Register Bilal"))
-    assert card["action"] == "register_walk_in_patient"
-    assert card["details"]["name"] == "Bilal Ahmed"
+    assert card["action"] == "register_walk_in"
+    assert card["details"] == {"Name": "Bilal Ahmed", "Mobile number": "0311 1234567", "Age": "40", "Gender": "Male"}
     assert "register_walk_in_patient" not in [action for action, _ in log_actions(db_session)]
 
     scripted_llm.script("Bilal Ahmed is registered.")
     events(confirm(client, headers, conversation_id, card["interrupt_id"], True))
     assert ("register_walk_in_patient", "success") in log_actions(db_session)
+
+
+def test_a_walk_in_with_a_wrong_mobile_number_gets_no_card(client, as_, people, scripted_llm):
+    headers = as_("receptionist")
+    conversation_id = start(client, headers)
+    scripted_llm.script(
+        routed(("appointments", "Register Bilal")),
+        walk_in_call(name="Bilal Ahmed", phone="12345", age=40, gender="Male"),
+        "That mobile number looks wrong.",
+    )
+    sequence = send(client, headers, conversation_id, "Register Bilal")
+
+    assert "confirmation_card" not in [event for event, _ in sequence]
+    (refusal,) = tool_messages(scripted_llm)
+    assert '"invalid_arguments"' in refusal.content and "mobile number" in refusal.content

@@ -473,6 +473,7 @@ const CARD_TITLES: Record<string, { english: string; roman_urdu: string }> = {
   reschedule: { english: 'Move this appointment?', roman_urdu: 'Appointment ka waqt badlein?' },
   cancel: { english: 'Cancel this appointment?', roman_urdu: 'Yeh appointment cancel karein?' },
   no_show: { english: 'Mark this appointment as No-show?', roman_urdu: 'Isay No-show mark karein?' },
+  register_walk_in: { english: 'Register this Walk-in Patient?', roman_urdu: 'Yeh Walk-in Patient register karein?' },
 }
 const OTHER_TITLE = { english: 'Make this change?', roman_urdu: 'Yeh change karein?' }
 

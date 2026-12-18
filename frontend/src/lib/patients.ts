@@ -22,7 +22,7 @@ export const emptyContact: ContactForm = { name: '', phone: '', age: '', gender:
 
 export const toContactForm = (p: Patient): ContactForm => ({
   name: p.name,
-  phone: p.phone ?? '',
+  phone: formatPhone(p.phone),
   age: p.age === null ? '' : String(p.age),
   gender: p.gender ?? '',
   cnic: p.cnic ?? '',

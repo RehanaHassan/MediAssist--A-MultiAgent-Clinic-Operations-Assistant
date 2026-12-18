@@ -1,5 +1,6 @@
-import { NavLink, Outlet } from 'react-router'
-import { LogOut, Stethoscope } from 'lucide-react'
+import { Suspense, useEffect, useRef } from 'react'
+import { NavLink, Outlet, useLocation } from 'react-router'
+import { Loader2, LogOut, Stethoscope } from 'lucide-react'
 
 import { useAuth } from '@/auth/AuthProvider'
 import { needsProfile, patientProfilePath, roleHome, type Role } from '@/auth/roles'
@@ -34,16 +35,28 @@ const navItems: Record<Role, { to: string; label: string }[]> = {
 export function Layout() {
   const { state, signOut } = useAuth()
   const me = state.status === 'signedIn' ? state.me : null
+  const nav = useRef<HTMLElement>(null)
+  const { pathname } = useLocation()
+
+  // On a phone the nav scrolls sideways: keep the current screen's link in view.
+  useEffect(() => {
+    nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [pathname, me])
 
   return (
     <div className="flex min-h-svh flex-col">
       <header className="border-b bg-card">
-        <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-4">
+        {/* MA-25: on a phone the nav gets its own scrollable row under the logo and Sign out. */}
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-1 px-4 py-2 sm:h-14 sm:flex-nowrap sm:py-0">
           <NavLink to={me ? roleHome[me.role] : '/'} className="flex items-center gap-2 font-semibold">
             <Stethoscope className="size-5 text-primary" />
             MediAssist
           </NavLink>
-          <nav className="flex flex-1 gap-4 overflow-x-auto whitespace-nowrap text-sm">
+          <nav
+            ref={nav}
+            aria-label="Main"
+            className="order-last -mx-4 flex w-[calc(100%+2rem)] gap-4 overflow-x-auto whitespace-nowrap px-4 py-1 text-sm sm:order-none sm:mx-0 sm:w-auto sm:flex-1 sm:px-0"
+          >
             {me &&
               !needsProfile(me) &&
               [...navItems[me.role], { to: `${roleHome[me.role]}/chat`, label: 'Assistant' }].map((item) => (
@@ -60,7 +73,7 @@ export function Layout() {
               ))}
           </nav>
           {me && (
-            <div className="flex items-center gap-3">
+            <div className="ml-auto flex items-center gap-3 sm:ml-0">
               <span className="hidden text-sm text-muted-foreground sm:inline">
                 {me.name || me.email} · {me.role}
               </span>
@@ -71,8 +84,16 @@ export function Layout() {
           )}
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
-        <Outlet />
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-4 sm:py-8">
+        <Suspense
+          fallback={
+            <p className="text-sm text-muted-foreground">
+              <Loader2 className="mr-2 inline size-4 animate-spin" /> Loading…
+            </p>
+          }
+        >
+          <Outlet />
+        </Suspense>
       </main>
     </div>
   )

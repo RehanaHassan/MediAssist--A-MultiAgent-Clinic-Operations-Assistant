@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { onAuthStateChanged, signOut as firebaseSignOut } from 'firebase/auth'
 
-import { ApiError, api, setTokenProvider } from '@/lib/api'
+import { ApiError, api, setSessionExpiredHandler, setTokenProvider } from '@/lib/api'
 import { auth } from '@/lib/firebase'
 import type { Me } from '@/auth/roles'
 
@@ -71,7 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setState((previous) => (previous.status === 'signedOut' ? previous : { status: 'signedOut' }))
         return
       }
-      setTokenProvider(() => user.getIdToken())
+      setTokenProvider((forceRefresh) => user.getIdToken(forceRefresh))
       setState({ status: 'loading' })
       void resolve(run)
     })
@@ -84,6 +84,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setTokenProvider(async () => null)
     setState({ status: 'signedOut' })
     if (auth) await firebaseSignOut(auth)
+  }, [])
+
+  // MA-25: a refreshed token still refused (revoked, or the account was deleted): sign out
+  // and say why, instead of leaving every screen failing.
+  useEffect(() => {
+    setSessionExpiredHandler(() => {
+      generation.current += 1
+      setTokenProvider(async () => null)
+      setState({ status: 'signedOut', notice: 'Your session has expired. Please sign in again.' })
+      if (auth) void firebaseSignOut(auth)
+    })
+    return () => setSessionExpiredHandler(() => undefined)
   }, [])
 
   const refreshMe = useCallback(async () => {

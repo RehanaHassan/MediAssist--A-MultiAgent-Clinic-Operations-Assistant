@@ -1,20 +1,41 @@
 /**
  * Thin wrapper around fetch for the MediAssist backend.
  *
- * Every request attaches the signed-in user's Firebase ID token as a Bearer
- * token. Until MA-03 wires Firebase in, the token provider returns null and
- * requests go out unauthenticated.
+ * Every request attaches the signed-in user's Firebase ID token as a Bearer token.
+ * MA-25 robustness:
+ * - A 401 is retried once with a freshly refreshed token (an ID token lasts an hour;
+ *   a laptop waking from sleep can send an expired one). A second 401 means the
+ *   session is gone: the auth layer is told, and signs the user out with a notice.
+ * - A request that never reaches the backend (offline, backend down) throws a
+ *   NetworkError with a plain-English message instead of the browser's "Failed to fetch".
  */
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000').replace(/\/$/, '')
 
-type TokenProvider = () => Promise<string | null>
+/** `forceRefresh` asks Firebase for a new token even if the cached one looks valid. */
+type TokenProvider = (forceRefresh?: boolean) => Promise<string | null>
 
 let getIdToken: TokenProvider = async () => null
+let onSessionExpired: () => void = () => undefined
 
-/** Called by the auth layer (MA-03) with e.g. `() => auth.currentUser?.getIdToken() ?? null`. */
+/** Called by the auth layer with e.g. `(force) => user.getIdToken(force)`. */
 export function setTokenProvider(provider: TokenProvider) {
   getIdToken = provider
+}
+
+/** Called by the auth layer: what to do when a refreshed token is still refused. */
+export function setSessionExpiredHandler(handler: () => void) {
+  onSessionExpired = handler
+}
+
+export const NETWORK_MESSAGE = "Can't reach MediAssist. Check your internet connection and try again."
+
+/** The request never got an answer: offline, or the backend is not running. */
+export class NetworkError extends Error {
+  constructor() {
+    super(NETWORK_MESSAGE)
+    this.name = 'NetworkError'
+  }
 }
 
 export class ApiError extends Error {
@@ -28,18 +49,45 @@ export class ApiError extends Error {
   }
 }
 
-/** A signed-in request; the caller reads the response (see `apiFetch`, and the chat stream). */
-export async function apiRequest(path: string, init: RequestInit = {}): Promise<Response> {
+const isAbort = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
+
+async function tokenFor(forceRefresh: boolean): Promise<string | null> {
+  try {
+    return await getIdToken(forceRefresh)
+  } catch (error) {
+    // Refreshing a token needs Firebase, so it fails offline too.
+    if ((error as { code?: unknown }).code === 'auth/network-request-failed') throw new NetworkError()
+    throw error
+  }
+}
+
+async function send(path: string, init: RequestInit, forceRefresh: boolean) {
   const headers = new Headers(init.headers)
   if (!headers.has('Accept')) headers.set('Accept', 'application/json')
   if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
 
-  const token = await getIdToken()
+  const token = await tokenFor(forceRefresh)
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
-  return fetch(`${API_BASE_URL}${path}`, { ...init, headers })
+  try {
+    return { response: await fetch(`${API_BASE_URL}${path}`, { ...init, headers }), token }
+  } catch (error) {
+    if (isAbort(error) || init.signal?.aborted) throw error
+    throw new NetworkError()
+  }
+}
+
+/** A signed-in request; the caller reads the response (see `apiFetch`, and the chat stream). */
+export async function apiRequest(path: string, init: RequestInit = {}): Promise<Response> {
+  const first = await send(path, init, false)
+  if (first.response.status !== 401 || !first.token) return first.response
+
+  // Expired token: refresh it and try once more.
+  const second = await send(path, init, true)
+  if (second.response.status === 401) onSessionExpired()
+  return second.response
 }
 
 /** A response body: parsed JSON, or text. */
@@ -74,8 +122,10 @@ export function errorCode(error: unknown): string | undefined {
   return typeof detail === 'string' ? detail : undefined
 }
 
-/** The plain-English `message` the Appointment service sends with a refusal, if any. */
+/** The plain-English `message` the Appointment service sends with a refusal, if any;
+ * for a request that never reached the backend, the network message. */
 export function errorMessage(error: unknown): string | undefined {
+  if (error instanceof NetworkError) return error.message
   if (!(error instanceof ApiError) || typeof error.body !== 'object' || error.body === null) return undefined
   const message = (error.body as { message?: unknown }).message
   return typeof message === 'string' ? message : undefined

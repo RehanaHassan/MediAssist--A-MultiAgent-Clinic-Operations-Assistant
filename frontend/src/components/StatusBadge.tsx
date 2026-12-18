@@ -1,10 +1,11 @@
 import type { AppointmentStatus } from '@/lib/clinic'
 import { cn } from '@/lib/utils'
 
+// MA-25: every pair is at least 4.5:1 (WCAG AA for small text); Cancelled was 4.3:1.
 const styles: Record<AppointmentStatus, string> = {
   Booked: 'bg-primary/10 text-primary',
   Completed: 'bg-emerald-100 text-emerald-800',
-  Cancelled: 'bg-muted text-muted-foreground',
+  Cancelled: 'bg-muted text-neutral-700',
   'No-show': 'bg-amber-100 text-amber-800',
 }
 

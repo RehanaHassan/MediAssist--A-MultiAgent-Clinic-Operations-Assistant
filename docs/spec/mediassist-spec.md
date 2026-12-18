@@ -1,6 +1,6 @@
 # Spec: MediAssist prototype
 
-Status: ready-for-agent · Written 2026-12-14 from the grilling session · Vocabulary: [GLOSSARY.md](../../GLOSSARY.md) · Decisions: [docs/adr](../adr)
+Status: implemented (MA-01 … MA-26) · Written 2026-12-14 from the grilling session, updated 2026-12-18 for the changes listed under [Changes during implementation](#changes-during-implementation) · Vocabulary: [GLOSSARY.md](../../GLOSSARY.md) · Decisions: [docs/adr](../adr)
 
 ## Problem Statement
 
@@ -21,10 +21,11 @@ MediAssist is a web app where each person signs in and gets the screens for thei
 - **Doctors** see their day and any **Patient**'s history. They turn a **Consultation Note** into a **SOAP Draft**, approve it, and it is saved as the **Visit Note**.
 - **Admins** manage **Staff**, **Doctors**, **Weekly Schedules**, **Leave**, **Reference Documents** and the **Activity Log**.
 
-The chat runs on three cooperating agents:
+The chat runs on cooperating agents:
 - a **Coordinator**, which detects **Red Flags**, splits **Compound Requests**, routes each part and merges the replies
 - an **Appointments and Records agent**, which works only through MCP tools
-- a **Clinical Information agent**, which answers from the **Reference Documents** with citations.
+- a **Clinical Information agent**, which answers from the **Reference Documents** with citations
+- for **Doctors**, a **SOAP Draft** agent, which turns a **Consultation Note** into a draft for the Doctor to approve.
 
 Every change to an **Appointment** needs a **Confirmation** click. Every clinical decision stays with the **Doctor**. The system never diagnoses or prescribes, and everything it uses is free.
 
@@ -113,7 +114,7 @@ Every change to an **Appointment** needs a **Confirmation** click. Every clinica
 ## Implementation Decisions
 
 **Architecture**
-- **Monorepo** with a Python backend (FastAPI) and a React frontend (Vite, TypeScript, Tailwind, shadcn/ui, a chat UI library and a calendar component). It runs locally for the demo. (ADR 0002)
+- **Monorepo** with a Python backend (FastAPI) and a React frontend (Vite, TypeScript, Tailwind, shadcn/ui and the assistant-ui chat library; the Clinic Calendar is built by hand). It runs locally for the demo. (ADR 0002)
 - **The backend exposes:**
   - a streaming chat endpoint, using Server-Sent Events. It streams events for agent steps, tool calls, citations, confirmation cards, the final text and errors.
   - REST endpoints for every screen: appointments, slots, patients, visit notes, staff, doctors, schedules, leave, reference documents, activity log, conversations and profile.
@@ -127,10 +128,11 @@ Every change to an **Appointment** needs a **Confirmation** click. Every clinica
   4. Merges the replies.
 - **Appointments and Records agent:** acts only through MCP tools. It never gets database access directly.
 - **Clinical Information agent:**
-  - retrieves top-k passages from the Reference Documents and answers with citations
+  - retrieves the top 4 passages from the Reference Documents and answers with citations
   - says it couldn't find the answer when the context is insufficient
-  - refuses personal dosing advice and diagnosis
-  - drafts SOAP summaries for Doctors.
+  - refuses personal dosing advice and diagnosis.
+  - **The safety rules are checked in code, not just the prompt.** A doctor-only phrase list (dosing, diagnosis) gets the redirect to a Doctor before any LLM call. An answer that cites no real passage becomes "couldn't find", so every information answer has a citation.
+- **SOAP Draft** (Doctors only): turns a Consultation Note into Subjective, Objective, Assessment and Plan, from the note only. It runs from the Visit Note screen or in chat. It finds the Appointment with read-only MCP tools and ends with an approval card. The Visit Note is saved through `add_visit_note` only with a one-time approval of the Doctor's edited text.
 - **Confirmation:** write actions pause the graph (LangGraph interrupt) and send a confirmation card. The tool call only runs after the person clicks Confirm.
 - **Conversation state:** a LangGraph checkpointer in SQLite, with one thread per Conversation, owned by one user.
 
@@ -144,7 +146,7 @@ Every change to an **Appointment** needs a **Confirmation** click. Every clinica
 - An evaluation mode caches responses.
 
 **MCP servers** (FastMCP, Python SDK)
-- **Appointments server:** check slots, book, reschedule, cancel, mark No-show.
+- **Appointments server:** list doctors, check slots, book, reschedule, cancel, mark No-show, list appointments, get appointment.
 - **Patient records server:** get patient, search patients, register Walk-in Patient, get visit history, add Visit Note.
 - **Every tool takes the caller's verified identity and Role**, injected by the backend, never chosen by the model. Each tool enforces:
   - the access table
@@ -273,3 +275,16 @@ Every change to an **Appointment** needs a **Confirmation** click. Every clinica
 - **Reminder emails** go out only while the backend is running.
 - **The app needs internet access** for sign-in, the LLM APIs and email. Everything else is local.
 - **The deadline is 19 December 2026.** (moved from 23 December on 2026-12-14)
+- **Measured performance** (MA-25): the Emergency Reply and screen loads meet their targets. The README records the timings, and the evaluation report has the chat reply times.
+
+## Changes during implementation
+
+Decisions made while building, which change or add to the sections above:
+
+- **SOAP drafting is its own agent** (MA-23), not part of the Clinical Information agent. The Clinical Information agent has no tools and reads only the search index. The SOAP Draft needs the Patient records MCP tools to find the Appointment and save the approved Visit Note. Keeping them apart keeps the information agent away from clinical records (ADR 0004).
+- **Visit Note approval is a one-time token** (MA-17, MA-23). `add_visit_note` takes an approval id, never note text from the model. The approval works once, only for that Doctor and Appointment, expires after 30 minutes and is held in memory, so nothing AI-written is stored before approval.
+- **More read-only MCP tools** (MA-16): `list_doctors`, `list_appointments` and `get_appointment`, so the agent can resolve "Dr. Sara" and "my 10 o'clock" without database access. Read-only tools need no Confirmation; every other tool does.
+- **Relative dates are resolved in code** (MA-20). "kal", "parson", "next Monday" and "subah 10 baje" are worked out in clinic time and given to the model with the next two weeks' calendar, instead of leaving date arithmetic to the model.
+- **Code checks back the prompts** (MA-19, MA-22). Red Flag keywords, a doctor-only phrase list and a citation check all run in code. The single-agent baseline (MA-24) leaves them out, to measure what they add.
+- **A Compound Request with more than two parts is declined** with an explanation (MA-19), instead of handling only the first two parts.
+- **Screens are loaded per route** (MA-25), and an expired Firebase token is refreshed and retried once before signing the user out.

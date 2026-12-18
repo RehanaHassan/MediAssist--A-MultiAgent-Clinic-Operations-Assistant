@@ -9,7 +9,7 @@
  * A Visit Note approval card (MA-23) holds an editable SOAP Draft, and Confirm sends the
  * Doctor's edited text back with it.
  */
-import { ApiError, api, apiRequest, readBody } from '@/lib/api'
+import { ApiError, NetworkError, api, apiRequest, readBody } from '@/lib/api'
 import type { SoapForm } from '@/lib/visitNotes'
 
 export type Conversation = { id: number; title: string; created_at: string }
@@ -109,7 +109,15 @@ async function streamEvents(
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ''
   for (;;) {
-    const { done, value } = await reader.read()
+    let chunk: ReadableStreamReadResult<string>
+    try {
+      chunk = await reader.read()
+    } catch (error) {
+      // The connection dropped mid-reply (MA-25); a deliberate stop is not an error.
+      if (signal?.aborted) throw error
+      throw new NetworkError()
+    }
+    const { done, value } = chunk
     if (done) break
     buffer += value.replace(/\r\n/g, '\n')
     let end: number

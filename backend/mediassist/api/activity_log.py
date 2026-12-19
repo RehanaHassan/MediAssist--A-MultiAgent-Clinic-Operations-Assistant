@@ -25,7 +25,7 @@ class ActivityLogEntryOut(BaseModel):
     id: int
     timestamp: datetime  # UTC, with offset
     user_id: int | None
-    user_name: str | None  # Patient or Doctor name when we have one; null for Staff and system actions
+    user_name: str | None  # the Patient's, Doctor's or Staff member's name; null for system actions
     role: Role | None
     action: str
     args_summary: str
@@ -47,7 +47,7 @@ def _user_name(user: User | None) -> str | None:
         return user.patient.name or None
     if user.doctor is not None:
         return user.doctor.name
-    return None
+    return user.name or None  # Receptionists and the Admin
 
 
 def _out(entry: ActivityLogEntry) -> ActivityLogEntryOut:

@@ -265,6 +265,39 @@ def test_invalid_leave_is_refused(client, token_verifier, clinic, db_session, ch
     assert db_session.scalars(select(Leave)).all() == []
 
 
+@pytest.mark.parametrize("path", ["/leave", "/leave/preview"])
+def test_leave_overlapping_the_same_doctors_leave_is_refused(client, token_verifier, clinic, db_session, path):
+    admin = headers(token_verifier, clinic["admin"])
+    assert client.post("/leave", json=leave_body(clinic["sara"], start="2026-12-23", end="2026-12-23"), headers=admin).status_code == 201
+
+    response = client.post(path, json=leave_body(clinic["sara"], start="2026-12-22", end="2026-12-24"), headers=admin)
+    assert response.status_code == 409
+    assert response.json()["detail"] == "leave_overlaps"
+    assert "Dr. Sara Khan already has Leave on Wednesday, 23 December 2026" in response.json()["message"]
+    assert len(db_session.scalars(select(Leave)).all()) == 1
+
+
+def test_a_second_clinic_holiday_on_the_same_day_is_refused(client, token_verifier, clinic):
+    admin = headers(token_verifier, clinic["admin"])
+    client.post("/leave", json=leave_body(None, start="2026-12-25", end="2026-12-25"), headers=admin)
+    response = client.post("/leave", json=leave_body(None, start="2026-12-24", end="2026-12-26"), headers=admin)
+    assert response.json()["detail"] == "leave_overlaps"
+    assert "already a clinic holiday on Friday, 25 December 2026" in response.json()["message"]
+
+
+def test_leave_beside_or_for_someone_else_is_fine(client, token_verifier, clinic):
+    """Back-to-back Leave, another Doctor's, and a Doctor's own Leave in a clinic holiday."""
+    admin = headers(token_verifier, clinic["admin"])
+    client.post("/leave", json=leave_body(clinic["sara"], start="2026-12-23", end="2026-12-23"), headers=admin)
+    client.post("/leave", json=leave_body(None, start="2026-12-25", end="2026-12-25"), headers=admin)
+    for body in (
+        leave_body(clinic["sara"], start="2026-12-24", end="2026-12-24"),
+        leave_body(clinic["bilal"], start="2026-12-23", end="2026-12-23"),
+        leave_body(clinic["bilal"], start="2026-12-25", end="2026-12-26"),
+    ):
+        assert client.post("/leave", json=body, headers=admin).status_code == 201, body
+
+
 def test_unknown_or_inactive_doctor(client, token_verifier, clinic, db_session):
     admin = headers(token_verifier, clinic["admin"])
     assert client.post("/leave", json={**leave_body(), "doctor_id": 999}, headers=admin).status_code == 404

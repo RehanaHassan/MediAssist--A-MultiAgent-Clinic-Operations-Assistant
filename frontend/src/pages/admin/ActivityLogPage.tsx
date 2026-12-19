@@ -133,6 +133,7 @@ export function ActivityLogPage() {
             <option value="">Any</option>
             <option value="success">Success</option>
             <option value="refused">Refused</option>
+            <option value="failed">Failed</option>
           </Select>
         </div>
         <div className="space-y-1.5">
@@ -181,7 +182,7 @@ export function ActivityLogPage() {
               </tr>
             )}
             {data?.items.map((entry) => {
-              const refused = entry.result.startsWith('refused')
+              const problem = !entry.result.startsWith('success') // refused, or failed (an email)
               return (
                 <tr key={entry.id} className={cn('border-t align-top', loading && 'opacity-60')}>
                   <td className="whitespace-nowrap px-3 py-2">{formatTime(entry.timestamp)}</td>
@@ -204,7 +205,7 @@ export function ActivityLogPage() {
                     <span
                       className={cn(
                         'inline-block rounded px-1.5 py-0.5 text-xs',
-                        refused ? 'bg-destructive/10 text-destructive' : 'bg-primary/10 text-primary',
+                        problem ? 'bg-destructive/10 text-destructive' : 'bg-primary/10 text-primary',
                       )}
                     >
                       {entry.result}

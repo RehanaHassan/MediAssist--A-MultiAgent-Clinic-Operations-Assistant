@@ -7,7 +7,6 @@ import { roleHome, type Role } from '@/auth/roles'
 import { Layout } from '@/components/Layout'
 import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
-import { RoleHomePage } from '@/pages/RoleHomePage'
 import { SignInPage } from '@/pages/SignInPage'
 import { SignUpPage } from '@/pages/SignUpPage'
 
@@ -15,6 +14,7 @@ import { SignUpPage } from '@/pages/SignUpPage'
 // doesn't download the chat (assistant-ui) or other Roles' screens. Layout shows a
 // loading line meanwhile (Suspense).
 const ChatPage = lazy(() => import('@/pages/ChatPage').then((m) => ({ default: m.ChatPage })))
+const AdminHomePage = lazy(() => import('@/pages/admin/AdminHomePage').then((m) => ({ default: m.AdminHomePage })))
 const ActivityLogPage = lazy(() => import('@/pages/admin/ActivityLogPage').then((m) => ({ default: m.ActivityLogPage })))
 const DoctorSchedulePage = lazy(() => import('@/pages/admin/DoctorSchedulePage').then((m) => ({ default: m.DoctorSchedulePage })))
 const DoctorsPage = lazy(() => import('@/pages/admin/DoctorsPage').then((m) => ({ default: m.DoctorsPage })))
@@ -35,11 +35,12 @@ const TodayPage = lazy(() => import('@/pages/reception/TodayPage').then((m) => (
 
 const roles: Role[] = ['Patient', 'Receptionist', 'Doctor', 'Admin']
 
-/** A Role's home screen, where a later ticket has built one (the rest keep the placeholder). */
-const homes: Partial<Record<Role, ReactNode>> = {
+/** Each Role's home screen. */
+const homes: Record<Role, ReactNode> = {
   Patient: <MyAppointmentsPage />,
   Receptionist: <TodayPage />,
   Doctor: <MyDayPage />,
+  Admin: <AdminHomePage />,
 }
 
 /** Screens under each Role's home path (relative), added by later tickets. */
@@ -86,7 +87,7 @@ const router = createBrowserRouter([
         path: roleHome[role],
         element: <RequireRole role={role} />,
         children: [
-          { index: true, element: homes[role] ?? <RoleHomePage role={role} /> },
+          { index: true, element: homes[role] },
           // The chat (MA-18) is open to every Role; what it can do depends on the Role.
           { path: 'chat', element: <ChatPage /> },
           ...(roleScreens[role] ?? []),

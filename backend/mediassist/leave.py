@@ -55,6 +55,13 @@ class InvalidLeave(LeaveError):
     code, status = "invalid_leave", 422
 
 
+class LeaveOverlaps(LeaveError):
+    """Two Leave entries for the same Doctor (or two clinic holidays) on one day: the
+    list would show both, and removing one would quietly leave the other in force."""
+
+    code, status = "leave_overlaps", 409
+
+
 @dataclass(frozen=True)
 class LeaveRequest:
     doctor_id: int | None  # None = every Doctor (clinic-wide holiday)
@@ -159,6 +166,29 @@ class LeaveService:
             doctor: Doctor | None = self.doctors.get(request.doctor_id)
             if doctor is None or not doctor.active:
                 raise LeaveDoctorNotFound()
+        self._check_overlap(request)
+
+    def _check_overlap(self, request: LeaveRequest) -> None:
+        who = Leave.doctor_id.is_(None) if request.doctor_id is None else Leave.doctor_id == request.doctor_id
+        existing = self.session.scalars(
+            select(Leave)
+            .where(who, Leave.start_date <= request.end_date, Leave.end_date >= request.start_date)
+            .order_by(Leave.start_date)
+        ).first()
+        if existing is None:
+            return
+        days = _days(max(existing.start_date, request.start_date), min(existing.end_date, request.end_date))
+        if existing.doctor is None:
+            raise LeaveOverlaps(f"There is already a clinic holiday {days}. Change or remove it first.")
+        raise LeaveOverlaps(f"{existing.doctor.name} already has Leave {days}. Change or remove that Leave first.")
+
+
+def _day(day: date) -> str:
+    return f"{day:%A}, {day.day} {day:%B %Y}"
+
+
+def _days(first: date, last: date) -> str:
+    return f"on {_day(first)}" if first == last else f"from {_day(first)} to {_day(last)}"
 
 
 def _require_admin(caller: Caller) -> None:

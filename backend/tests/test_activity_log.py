@@ -192,6 +192,16 @@ def _entry(session, *, user=None, role=None, action="book", result="success", at
     return entry
 
 
+def test_staff_entries_show_the_staff_members_name(client, db_session, people, token_verifier):
+    people["receptionist"].name = "Nadia Hussain"
+    _entry(db_session, user=people["receptionist"], role=Role.RECEPTIONIST, action="cancel_appointment")
+    db_session.commit()
+
+    body = client.get("/activity-log", headers=auth(token_verifier, people["admin"])).json()
+
+    assert [i["user_name"] for i in body["items"]] == ["Nadia Hussain"]
+
+
 def test_newest_first_with_user_names(client, db_session, people, token_verifier):
     older = _entry(db_session, user=people["patient"].user, role=Role.PATIENT, at=datetime(2026, 12, 1, tzinfo=timezone.utc))
     newer = _entry(db_session, user=people["doctor"].user, role=Role.DOCTOR, action="complete", at=datetime(2026, 12, 2, tzinfo=timezone.utc))

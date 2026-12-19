@@ -107,7 +107,18 @@ ROLE_SCREENS: dict[Role, str] = {
     Role.PATIENT: "My appointments, Book, My visit plans and Profile",
     Role.RECEPTIONIST: "Today, Calendar, Patients and Cancelled by Clinic",
     Role.DOCTOR: "My day, each Patient's history and the Visit Note form",
-    Role.ADMIN: "Doctors, Leave, Staff and Activity log",
+    Role.ADMIN: (
+        "Doctors (each Doctor and their Weekly Schedule), Leave, Staff, Documents (the Reference "
+        "Documents) and Activity log"
+    ),
+}
+
+# What a Role can't reach at all, so the coordinator doesn't send them to a screen for it.
+ROLE_LIMITS: dict[Role, str] = {
+    Role.ADMIN: (
+        "The Admin has no access to Appointments, Patients or Visit Notes, on any screen: "
+        "say so plainly and that the Receptionist or the Doctor handles them."
+    ),
 }
 
 
@@ -214,6 +225,7 @@ def coordinator_prompt(caller: Caller, clinic_name: str, today: str) -> str:
         "Never diagnose or give personal dosing advice; suggest seeing a Doctor instead.\n"
         "You can't look up or change appointments or records yourself.\n"
         f"For anything you can't do, point the user to their screens: {ROLE_SCREENS[caller.role]}."
+        + (f"\n{ROLE_LIMITS[caller.role]}" if caller.role in ROLE_LIMITS else "")
     )
 
 

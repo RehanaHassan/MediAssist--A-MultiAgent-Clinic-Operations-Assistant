@@ -349,7 +349,7 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 
 - Screen: `/admin/leave`. Add Leave for one Doctor, or for All Doctors (a clinic holiday), with a date range and an optional reason. Before saving, a warning lists the Booked appointments it would cancel.
 - `GET /leave` lists current and upcoming Leave (`?include_past=true` for all). `POST /leave/preview` returns what saving would cancel (Doctor and time, no Patients) and changes nothing. `DELETE /leave/{id}` removes Leave.
-- The body for `POST /leave` and `/leave/preview` is `{doctor_id (null = every Doctor), start_date, end_date, reason}`. Dates are clinic dates, inclusive, up to 366 days, and not entirely in the past.
+- The body for `POST /leave` and `/leave/preview` is `{doctor_id (null = every Doctor), start_date, end_date, reason}`. Dates are clinic dates, inclusive, up to 366 days, and not entirely in the past. Leave that overlaps the same Doctor's Leave (or, for a clinic holiday, another clinic holiday) is refused with `leave_overlaps` (409); a Doctor's own Leave during a clinic holiday is fine.
 - `POST /leave` is one transaction:
   1. save the Leave;
   2. cancel every Booked appointment inside it whose Slot has not started, as Cancelled by the Clinic;
@@ -361,7 +361,7 @@ Demo accounts (passwords are in your `.env`; the command also prints this list w
 
 - `mediassist.activity_log.ActivityLog(session).record(user_id, role, action, args, result)` adds one entry; entries are never edited or deleted. A dict of `args` is summarised by `summarize_args`, which keeps only ids, dates, times, numbers and short labels, so no clinical text is stored.
 - Every Appointment change writes one entry (`result` is `success` or `refused: <code>`), and so does sign-up.
-- `GET /activity-log` (Admin only): filters `user_id`, `role`, `action`, `result` (prefix, e.g. `refused`), `date_from`/`date_to` (clinic dates); `page`, `page_size` (max 200); newest first. `GET /activity-log/actions` lists the actions for the filter. The Admin screen is `/admin/activity-log`.
+- `GET /activity-log` (Admin only): filters `user_id`, `role`, `action`, `result` (prefix: `success`, `refused` or `failed`), `date_from`/`date_to` (clinic dates); `page`, `page_size` (max 200); newest first. Each entry has `user_name`: the Patient's, Doctor's or Staff member's name, null for system actions. `GET /activity-log/actions` lists the actions for the filter. The Admin screen is `/admin/activity-log`.
 
 ## Notification Emails
 

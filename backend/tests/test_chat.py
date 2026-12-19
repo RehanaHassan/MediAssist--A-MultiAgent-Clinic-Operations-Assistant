@@ -391,3 +391,14 @@ def test_a_failing_tool_is_reported_and_the_turn_goes_on(app, client, as_, scrip
     assert ("tool_result", {"agent": "records", "tool": "broken", "call_id": sequence[3][1]["call_id"], "ok": False}) in sequence
     assert "exploded" not in json.dumps(scripted_llm.calls[-1][-1].content)
     assert sequence[-1] == ("final_text", {"agent": "records", "text": "That didn't work."})
+
+
+def test_the_admins_coordinator_is_told_what_the_admin_cannot_reach():
+    from mediassist.appointments import Caller
+    from mediassist.chat import coordinator_prompt
+
+    admin = coordinator_prompt(Caller(user_id=1, role=Role.ADMIN), "MediAssist Clinic", "Saturday 2026-12-19")
+    assert "no access to Appointments, Patients or Visit Notes" in admin
+    assert "Documents (the Reference Documents)" in admin
+    receptionist = coordinator_prompt(Caller(user_id=2, role=Role.RECEPTIONIST), "MediAssist Clinic", "Saturday 2026-12-19")
+    assert "no access" not in receptionist
